@@ -1,0 +1,47 @@
+# Environment and credentials
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.venv*/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Django runtime data
+*.sqlite3
+db.sqlite3
+media/
+backend/media/
+staticfiles/
+backend/staticfiles/
+
+# Node and frontend build output
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+
+# Runtime and local diagnostics
+*.log
+*.pid
+*.out
+backend/err.txt
+backend/out.txt
+backend/fix_output.txt
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+Desktop.ini
