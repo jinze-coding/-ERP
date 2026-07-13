@@ -1,0 +1,1 @@
+# weighing app init

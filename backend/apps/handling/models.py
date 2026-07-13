@@ -1,0 +1,213 @@
+from django.db import models
+from apps.project.models import Project
+from apps.partner.models import Site
+from apps.logistics.models import TransportTask
+
+
+class ArrivalNotice(models.Model):
+    STATUS = [
+        ('pending', '待通知'), ('notified', '已通知'),
+        ('confirmed', '已确认'), ('cancelled', '已取消'),
+    ]
+    notice_no = models.CharField('通知单号', max_length=50, unique=True)
+    task = models.ForeignKey(TransportTask, verbose_name='运输任务', on_delete=models.CASCADE, related_name='arrival_notices')
+    project = models.ForeignKey(Project, verbose_name='批次', on_delete=models.PROTECT, related_name='arrival_notices', null=True, blank=True)
+    destination_site = models.ForeignKey(Site, verbose_name='到站', on_delete=models.PROTECT)
+    estimated_arrival = models.DateTimeField('预计到达时间', null=True, blank=True)
+    actual_arrival = models.DateTimeField('实际到达时间', null=True, blank=True)
+    cargo_weight = models.DecimalField('货物重量(吨)', max_digits=10, decimal_places=3, null=True, blank=True)
+    status = models.CharField('状态', max_length=20, choices=STATUS, default='pending')
+    notify_time = models.DateTimeField('通知时间', null=True, blank=True)
+    notifier = models.CharField('通知人', max_length=100, blank=True)
+    receiver_contact = models.CharField('收货方联系方式', max_length=200, blank=True)
+    receiver_confirmed = models.BooleanField('收货方已确认', default=False)
+    receiver_confirmed_at = models.DateTimeField('确认时间', null=True, blank=True)
+    remark = models.TextField('备注', blank=True)
+    created_at = models.DateTimeField('创建时间', auto_now_add=True)
+    updated_at = models.DateTimeField('更新时间', auto_now=True)
+
+    class Meta:
+        verbose_name = '到站通知'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.notice_no}"
+
+
+class UnloadingCondition(models.Model):
+    CHECK_RESULT = [('pass', '通过'), ('fail', '不通过'), ('pending', '待检查')]
+    notice = models.ForeignKey(ArrivalNotice, verbose_name='到站通知', on_delete=models.CASCADE, related_name='conditions')
+    check_item = models.CharField('检查项目', max_length=100)
+    check_result = models.CharField('检查结果', max_length=20, choices=CHECK_RESULT, default='pending')
+    check_value = models.CharField('检查值', max_length=200, blank=True)
+    standard = models.CharField('标准要求', max_length=200, blank=True)
+    checker = models.CharField('检查人', max_length=100, blank=True)
+    checked_at = models.DateTimeField('检查时间', null=True, blank=True)
+    remark = models.TextField('备注', blank=True)
+
+    class Meta:
+        verbose_name = '卸货条件检查'
+        verbose_name_plural = verbose_name
+        ordering = ['id']
+
+
+class LoadingPlan(models.Model):
+    STATUS = [('planned', '已计划'), ('loading', '装货中'), ('completed', '已完成'), ('cancelled', '已取消')]
+    plan_no = models.CharField('计划编号', max_length=50, unique=True)
+    project = models.ForeignKey(Project, verbose_name='批次', on_delete=models.PROTECT, related_name='loading_plans', null=True, blank=True)
+    origin_site = models.ForeignKey(Site, verbose_name='装货站点', on_delete=models.PROTECT, related_name='loading_plans')
+    planned_date = models.DateField('计划装货日期', null=True, blank=True)
+    actual_date = models.DateField('实际装货日期', null=True, blank=True)
+    cargo_description = models.CharField('货物描述', max_length=500, blank=True)
+    planned_weight = models.DecimalField('计划重量(吨)', max_digits=10, decimal_places=3, null=True, blank=True)
+    actual_weight = models.DecimalField('实际重量(吨)', max_digits=10, decimal_places=3, null=True, blank=True)
+    vehicle_plate = models.CharField('车牌号', max_length=20, blank=True)
+    status = models.CharField('状态', max_length=20, choices=STATUS, default='planned')
+    loading_start = models.DateTimeField('装货开始时间', null=True, blank=True)
+    loading_end = models.DateTimeField('装货完成时间', null=True, blank=True)
+    signer = models.CharField('签字人', max_length=100, blank=True)
+    remark = models.TextField('备注', blank=True)
+    created_at = models.DateTimeField('创建时间', auto_now_add=True)
+    updated_at = models.DateTimeField('更新时间', auto_now=True)
+
+    class Meta:
+        verbose_name = '装车计划'
+        verbose_name_plural = verbose_name
+        ordering = ['-planned_date']
+
+    def __str__(self):
+        return f"{self.plan_no}"
+
+    def start_loading(self):
+        """
+        规则1：装车执行前必须存在装车计划
+        """
+        from core_rules import HandlingRules
+        HandlingRules.require_loading_plan(self.project)
+        if self.status != 'planned':
+            raise ValueError("只有已计划状态才能开始装货")
+        self.status = 'loading'
+        from django.utils import timezone
+        self.loading_start = timezone.now()
+        self.save(update_fields=['status', 'loading_start', 'updated_at'])
+
+
+class UnloadingPlan(models.Model):
+    STATUS = [('planned', '已计划'), ('unloading', '卸货中'), ('completed', '已完成'), ('cancelled', '已取消')]
+    plan_no = models.CharField('计划编号', max_length=50, unique=True)
+    project = models.ForeignKey(Project, verbose_name='批次', on_delete=models.PROTECT, related_name='unloading_plans', null=True, blank=True)
+    arrival_notice = models.ForeignKey(ArrivalNotice, verbose_name='到站通知', on_delete=models.SET_NULL, null=True, blank=True, related_name='unloading_plans')
+    destination_site = models.ForeignKey(Site, verbose_name='卸货站点', on_delete=models.PROTECT, related_name='unloading_plans')
+    planned_date = models.DateField('计划卸货日期', null=True, blank=True)
+    actual_date = models.DateField('实际卸货日期', null=True, blank=True)
+    cargo_description = models.CharField('货物描述', max_length=500, blank=True)
+    planned_weight = models.DecimalField('计划重量(吨)', max_digits=10, decimal_places=3, null=True, blank=True)
+    actual_weight = models.DecimalField('实际重量(吨)', max_digits=10, decimal_places=3, null=True, blank=True)
+    vehicle_plate = models.CharField('车牌号', max_length=20, blank=True)
+    status = models.CharField('状态', max_length=20, choices=STATUS, default='planned')
+    unloading_start = models.DateTimeField('卸货开始时间', null=True, blank=True)
+    unloading_end = models.DateTimeField('卸货完成时间', null=True, blank=True)
+    receiver_signer = models.CharField('收货方签字', max_length=100, blank=True)
+    site_signer = models.CharField('场地方签字', max_length=100, blank=True)
+    quality_check_no = models.CharField('质检单号', max_length=50, blank=True)
+    scene_photos = models.JSONField('现场照片', default=list, blank=True)  # 规则3：卸货完成前必须采集现场照片
+    remark = models.TextField('备注', blank=True)
+    created_at = models.DateTimeField('创建时间', auto_now_add=True)
+    updated_at = models.DateTimeField('更新时间', auto_now=True)
+
+    class Meta:
+        verbose_name = '卸货计划'
+        verbose_name_plural = verbose_name
+        ordering = ['-planned_date']
+
+    def __str__(self):
+        return f"{self.plan_no}"
+
+
+class GoodsReceipt(models.Model):
+    STATUS = [('pending', '待确认'), ('confirmed', '已确认'), ('disputed', '有异议')]
+    receipt_no = models.CharField('收货单号', max_length=50, unique=True)
+    project = models.ForeignKey(Project, verbose_name='批次', on_delete=models.PROTECT, related_name='goods_receipts', null=True, blank=True)
+    unloading_plan = models.ForeignKey(UnloadingPlan, verbose_name='卸货计划', on_delete=models.SET_NULL, null=True, blank=True, related_name='receipts')
+    cargo_description = models.CharField('货物描述', max_length=500, blank=True)
+    declared_weight = models.DecimalField('申报重量(吨)', max_digits=10, decimal_places=3, null=True, blank=True)
+    actual_weight = models.DecimalField('实收重量(吨)', max_digits=10, decimal_places=3, null=True, blank=True)
+    weight_difference = models.DecimalField('重量差(吨)', max_digits=10, decimal_places=3, null=True, blank=True)
+    quality_check_no = models.CharField('质检单号', max_length=50, blank=True)
+    status = models.CharField('状态', max_length=20, choices=STATUS, default='pending')
+    receipt_date = models.DateField('收货日期', null=True, blank=True)
+    receiver = models.CharField('收货人', max_length=100, blank=True)
+    receiver_confirmed = models.BooleanField('收货方已确认', default=False)
+    receiver_confirmed_at = models.DateTimeField('收货方确认时间', null=True, blank=True)
+    supplier_confirmed = models.BooleanField('供货方已确认', default=False)
+    dispute_reason = models.TextField('异议原因', blank=True)
+    remark = models.TextField('备注', blank=True)
+    created_at = models.DateTimeField('创建时间', auto_now_add=True)
+    updated_at = models.DateTimeField('更新时间', auto_now=True)
+
+    class Meta:
+        verbose_name = '收货确认'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.receipt_no}"
+
+    # ========== 装卸规则 ==========
+    def can_start_unloading(self):
+        """
+        规则2：卸货执行前必须通过卸货条件检查
+        """
+        from core_rules import HandlingRules
+        HandlingRules.check_unloading_conditions(self.project)
+
+    def finish_unloading(self, receiver_signer='', scene_photos=None):
+        """
+        规则3：卸货完成前必须采集现场照片
+        规则4：收货签字后确认卸货完成
+        """
+        from core_rules import HandlingRules
+        HandlingRules.require_scene_photos(scene_photos)      # 规则3
+        HandlingRules.require_receiver_signer(receiver_signer)  # 规则4
+        self.status = 'completed'
+        self.receiver_signer = receiver_signer
+        self.scene_photos = scene_photos or []
+        from django.utils import timezone
+        self.unloading_end = timezone.now()
+        self.save(update_fields=['status', 'receiver_signer', 'scene_photos', 'unloading_end', 'updated_at'])
+
+
+class HandlingExceptionType(models.TextChoices):
+    LOADING = 'loading', '装货异常'
+    UNLOADING = 'unloading', '卸货异常'
+    WEIGHING = 'weighing', '过磅异常'
+    QUALITY = 'quality', '质检异常'
+    SAFETY = 'safety', '安全异常'
+    OTHER = 'other', '其他'
+
+
+class HandlingException(models.Model):
+    """规则5：装卸异常单独登记"""
+    exception_no = models.CharField('异常编号', max_length=50, unique=True)
+    project = models.ForeignKey(Project, verbose_name='批次', on_delete=models.CASCADE, related_name='handling_exceptions')
+    exception_type = models.CharField('异常类型', max_length=20, choices=HandlingExceptionType.choices)
+    handling_type = models.CharField('作业类型', max_length=20, choices=[('loading', '装货'), ('unloading', '卸货')])
+    description = models.TextField('异常描述')
+    severity = models.CharField('严重程度', max_length=10, choices=[('low', '轻微'), ('medium', '中等'), ('high', '严重')], default='medium')
+    status = models.CharField('处理状态', max_length=20, choices=[
+        ('reported', '已上报'), ('handling', '处理中'), ('resolved', '已解决'), ('closed', '已关闭'),
+    ], default='reported')
+    handler = models.CharField('处理人', max_length=100, blank=True)
+    handled_at = models.DateTimeField('处理时间', null=True, blank=True)
+    resolution = models.TextField('处理结果', blank=True)
+    scene_photos = models.JSONField('现场照片', default=list, blank=True)
+    created_at = models.DateTimeField('创建时间', auto_now_add=True)
+
+    class Meta:
+        verbose_name = '装卸异常'
+        verbose_name_plural = '装卸异常'
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.exception_no}"
