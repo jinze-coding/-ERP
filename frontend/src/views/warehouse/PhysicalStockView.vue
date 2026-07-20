@@ -12,20 +12,20 @@
       <el-col :span="4"><div class="stat-card success"><div class="stat-num">{{ stats.totalValue }}</div><div class="stat-label">总价值(万)</div></div></el-col>
     </el-row>
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
-      <el-table-column prop="project.project_no" label="批次" width="130" />
-      <el-table-column prop="warehouse.name" label="仓库" width="130" />
+      <el-table-column prop="project_no" label="批次" width="130" />
+      <el-table-column prop="warehouse_name" label="仓库" width="130" />
       <el-table-column prop="product_name" label="货品名称" min-width="150" />
       <el-table-column prop="quantity" label="数量(吨)" width="100" align="right"><template #default="{row}"><b>{{ row.quantity }}</b></template></el-table-column>
       <el-table-column prop="unit_price" label="单价" width="100" align="right"><template #default="{row}">{{ row.unit_price ? '¥'+row.unit_price : '-' }}</template></el-table-column>
       <el-table-column prop="location" label="库位" width="100" />
       <el-table-column prop="status" label="状态" width="90">
-        <template #default="{row}"><el-tag :type="statusTag[row.status]" size="small">{{ statusMap[row.status] }}</el-tag></template>
+        <template #default="{row}"><el-tag :type="row.locked_for_sale?'warning':statusTag[row.status]" size="small">{{ row.locked_for_sale?'销售锁定':statusMap[row.status] }}</el-tag></template>
       </el-table-column>
       <el-table-column prop="storage_date" label="入库日期" width="110" />
       <el-table-column label="操作" width="200" fixed="right">
         <template #default="{row}">
-          <el-button v-if="row.status==='stored'" size="small" type="warning" @click="doLock(row)">锁定</el-button>
-          <el-button v-if="row.status==='locked'" size="small" type="success" @click="doUnlock(row)">解锁</el-button>
+          <el-button v-if="row.status==='available' && !row.locked_for_sale" size="small" type="warning" @click="doLock(row)">锁定</el-button>
+          <el-button v-if="row.locked_for_sale" size="small" type="success" @click="doUnlock(row)">解锁</el-button>
           <el-button size="small" @click="openEdit(row)">编辑</el-button>
         </template>
       </el-table-column>
@@ -35,8 +35,8 @@
         <el-form-item label="批次"><el-select v-model="editing.project" value-key="id" style="width:100%" filterable><el-option v-for="p in projects" :key="p.id" :label="`${p.project_no} - ${p.project_name}`" :value="p.id" /></el-select></el-form-item>
         <el-form-item label="仓库"><el-select v-model="editing.warehouse" value-key="id" style="width:100%" clearable><el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" /></el-select></el-form-item>
         <el-form-item label="货品名称"><el-input v-model="editing.product_name" /></el-form-item>
-        <el-row :gutter="12"><el-col :span="12"><el-form-item label="数量(吨)"><el-input-number v-model="editing.quantity" :min="0" :precision="3" style="width:100%" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="单价"><el-input-number v-model="editing.unit_price" :min="0" :precision="2" style="width:100%" /></el-form-item></el-col></el-row>
+        <el-row :gutter="12"><el-col :span="12"><el-form-item label="数量(吨)"><el-input-number v-model="editing.quantity" :disabled="Boolean(editing.id)" :min="0" :precision="3" style="width:100%" /></el-form-item></el-col>
+          <el-col :span="12"><el-form-item label="单价"><el-input-number v-model="editing.unit_price" :disabled="Boolean(editing.id)" :min="0" :precision="2" style="width:100%" /></el-form-item></el-col></el-row>
         <el-form-item label="库位"><el-input v-model="editing.location" /></el-form-item>
         <el-form-item label="入库日期"><el-date-picker v-model="editing.storage_date" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
         <el-form-item label="备注"><el-input v-model="editing.remark" type="textarea" /></el-form-item>
@@ -52,11 +52,11 @@ import { ElMessage } from 'element-plus'
 const records = ref([]), projects = ref([]), warehouses = ref([])
 const dialogVisible = ref(false), editing = ref({})
 const filterStatus = ref('')
-const statusMap = { stored:'已入库', reserved:'已预定', locked:'已锁定', delivered:'已出库' }
-const statusTag = { stored:'', reserved:'warning', locked:'danger', delivered:'info' }
+const statusMap = { available:'可用', locked:'已锁定', adjusting:'调整中', delivered:'已出库' }
+const statusTag = { available:'success', locked:'warning', adjusting:'warning', delivered:'info' }
 const stats = computed(() => ({
   totalQty: records.value.reduce((s,r) => s + Number(r.quantity||0), 0).toFixed(3),
-  lockedQty: records.value.filter(r=>r.status==='locked').reduce((s,r) => s + Number(r.quantity||0), 0).toFixed(3),
+  lockedQty: records.value.reduce((s,r) => s + Number(r.locked_qty||0), 0).toFixed(3),
   totalValue: (records.value.reduce((s,r) => s + Number(r.quantity||0)*Number(r.unit_price||0), 0) / 10000).toFixed(1),
 }))
 const loadData = async () => {
@@ -67,21 +67,27 @@ const loadData = async () => {
 }
 const loadProjects = async () => { const { data } = await api.get('project/projects/'); projects.value = data.results || data }
 const loadWarehouses = async () => { const { data } = await api.get('warehouse/warehouses/'); warehouses.value = data.results || data }
-const openDialog = () => { editing.value = { status:'stored' }; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, project: row.project?.id, warehouse: row.warehouse?.id }; dialogVisible.value = true }
+const openDialog = () => { editing.value = {}; dialogVisible.value = true }
+const openEdit = (row) => { editing.value = { ...row, project: row.project, warehouse: row.warehouse }; dialogVisible.value = true }
 const submit = async () => {
   const id = editing.value.id
   const method = id ? 'put' : 'post'
   const url = id ? `warehouse/physical/${id}/` : 'warehouse/physical/'
   const payload = { ...editing.value }
-  if (payload.quantity && payload.unit_price) payload.total_amount = (payload.quantity * payload.unit_price).toFixed(2)
+  ;['status', 'total_amount', 'locked_for_sale', 'locked_qty', 'locked_customer', 'project_no', 'warehouse_name', 'created_at', 'updated_at'].forEach((key) => delete payload[key])
+  if (id) ['quantity', 'unit_price'].forEach((key) => delete payload[key])
   await api[method](url, payload)
   dialogVisible.value = false
   ElMessage.success('保存成功')
   loadData()
 }
-const doLock = async (row) => { await api.patch(`warehouse/physical/${row.id}/`, { status:'locked' }); ElMessage.success('已锁定'); loadData() }
-const doUnlock = async (row) => { await api.patch(`warehouse/physical/${row.id}/`, { status:'stored' }); ElMessage.success('已解锁'); loadData() }
+const doLock = async (row) => {
+  const quantity = Math.max(0, Number(row.quantity || 0) - Number(row.locked_qty || 0))
+  await api.post(`warehouse/physical/${row.id}/lock/`, { quantity: quantity.toFixed(3) })
+  ElMessage.success('已锁定')
+  loadData()
+}
+const doUnlock = async (row) => { await api.post(`warehouse/physical/${row.id}/unlock/`, {}); ElMessage.success('已解锁'); loadData() }
 onMounted(() => { loadData(); loadProjects(); loadWarehouses() })
 </script>
 <style scoped>

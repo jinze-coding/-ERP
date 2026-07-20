@@ -18,14 +18,14 @@
 
     <el-table :data="trips" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="trip_no" label="行程编号" width="150" />
-      <el-table-column prop="project.project_no" label="批次" width="130" />
-      <el-table-column prop="vehicle.plate_no" label="车牌号" width="110" />
+      <el-table-column prop="project_no" label="批次" width="130" />
+      <el-table-column prop="vehicle_plate" label="车牌号" width="110" />
       <el-table-column prop="trip_count" label="第几次" width="80" align="center" />
-      <el-table-column prop="tare_record.weight" label="皮重(吨)" width="100" align="right">
-        <template #default="{ row }">{{ row.tare_record?.weight || '-' }}</template>
+      <el-table-column label="皮重(吨)" width="100" align="right">
+        <template #default="{ row }">{{ tareRecord(row)?.weight || '-' }}</template>
       </el-table-column>
-      <el-table-column prop="gross_record.weight" label="毛重(吨)" width="100" align="right">
-        <template #default="{ row }">{{ row.gross_record?.weight || '-' }}</template>
+      <el-table-column label="毛重(吨)" width="100" align="right">
+        <template #default="{ row }">{{ grossRecord(row)?.weight || '-' }}</template>
       </el-table-column>
       <el-table-column prop="net_weight" label="净重(吨)" width="100" align="right">
         <template #default="{ row }"><b>{{ row.net_weight }}</b></template>
@@ -54,15 +54,26 @@
         </template>
       </el-table-column>
       <el-table-column prop="remark" label="备注" min-width="150" show-overflow-tooltip />
+      <el-table-column label="操作" width="130" fixed="right">
+        <template #default="{ row }">
+          <el-button v-if="row.status==='diff_pending'" size="small" type="warning" @click="resolveDiff(row)">确认差异</el-button>
+        </template>
+      </el-table-column>
     </el-table>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { transportContextParams } from '@/utils/transportContext'
 
+const route = useRoute()
 const trips = ref([])
+const tareRecord = (trip) => (trip.records || []).find((record) => record.weighing_type === 'tare')
+const grossRecord = (trip) => (trip.records || []).filter((record) => record.weighing_type !== 'tare').at(-1)
 
 const stats = computed(() => {
   const withNet = trips.value.filter(t => t.net_weight)
@@ -78,7 +89,9 @@ const stats = computed(() => {
 })
 
 const loadTrips = async () => {
-  const { data } = await api.get('weighing/trips/')
+  const { data } = await api.get('weighing/trips/', {
+    params: { ...transportContextParams(route.query), page_size: 200 },
+  })
   const list = (data.results || data).filter(t => t.net_weight)
   const nets = list.map(t => Number(t.net_weight))
   const avg = nets.length ? nets.reduce((s, v) => s + v, 0) / nets.length : 0
@@ -94,7 +107,17 @@ const loadTrips = async () => {
   })
 }
 
+const resolveDiff = async (trip) => {
+  await api.post(`weighing/trips/${trip.id}/resolve-diff/`)
+  ElMessage.success('称重差异已确认并关闭')
+  loadTrips()
+}
+
 onMounted(loadTrips)
+watch(
+  () => [route.query.task, route.query.project, route.query.train_group],
+  loadTrips,
+)
 </script>
 
 <style scoped>

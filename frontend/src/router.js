@@ -23,38 +23,49 @@ const routes = [
   { path: '/base/settlement-tpl', component: () => import('./views/base/SettlementTemplateView.vue') },
 
   // 3. 合同管理
-  { path: '/contract', component: () => import('./views/ContractView.vue') },
+  { path: '/contract', component: () => import('./views/ContractView.vue'), meta: { title: '合同中心' } },
   { path: '/contract/new', component: () => import('./views/contract/ContractEditorView.vue'), meta: { title: '新建合同' } },
+  { path: '/contract/:id', component: () => import('./views/contract/ContractWorkbenchView.vue'), meta: { title: '合同履约工作台' } },
   { path: '/contract/:id/edit', component: () => import('./views/contract/ContractEditorView.vue'), meta: { title: '编辑合同' } },
-  { path: '/contract/purchase', component: () => import('./views/contract/PurchaseContractView.vue') },
-  { path: '/contract/sales', component: () => import('./views/contract/SalesContractView.vue') },
+  { path: '/contract/purchase', redirect: (to) => ({ path: '/contract', query: { ...to.query, contract_type: 'purchase' } }) },
+  { path: '/contract/sales', redirect: (to) => ({ path: '/contract', query: { ...to.query, contract_type: 'sales' } }) },
   { path: '/contract/supplementary', component: () => import('./views/contract/SupplementaryAgreementView.vue') },
   { path: '/contract/kanban', component: () => import('./views/contract/ContractKanbanView.vue') },
   { path: '/contract/payment-stages', component: () => import('./views/PaymentStageView.vue') },
 
   // 4. 批次管理
   { path: '/project', component: () => import('./views/project/ProjectListView.vue') },
+  { path: '/project/new', component: () => import('./views/project/ProjectEditorView.vue'), meta: { title: '新建批次' } },
+  { path: '/project/:id/edit', component: () => import('./views/project/ProjectEditorView.vue'), meta: { title: '批次资料' } },
+  { path: '/project/:id/trains', component: () => import('./views/project/ProjectTrainGroupView.vue'), meta: { title: '列次管理' } },
+  { path: '/project/:id/timeline', component: () => import('./views/project/ProjectTimelineView.vue'), meta: { title: '批次时间轴' } },
   { path: '/project/exception', component: () => import('./views/project/ProjectExceptionView.vue') },
   { path: '/project/timeline-list', component: () => import('./views/project/ProjectTimelineListView.vue') },
   { path: '/project/timeline/:id', component: () => import('./views/project/ProjectTimelineView.vue') },
   { path: '/project/vehicle-group', component: () => import('./views/project/VehicleGroupView.vue') },
+  { path: '/weighing/vehicle-group', component: () => import('./views/project/VehicleGroupView.vue'), meta: { title: '车辆称重分组' } },
   { path: '/project/status-flow', component: () => import('./views/project/ProjectStatusFlowView.vue') },
 
   // 5. 单证管理
-  { path: '/document/config', component: () => import('./views/certificate/CertConfigView.vue') },
-  { path: '/document/upload', component: () => import('./views/certificate/CertUploadView.vue') },
-  { path: '/document/review', component: () => import('./views/certificate/CertReviewView.vue') },
-  { path: '/document/archive', component: () => import('./views/certificate/CertArchiveView.vue') },
-  { path: '/document/missing', component: () => import('./views/certificate/CertMissingView.vue') },
+  { path: '/document', redirect: (to) => ({ path: '/document/upload', query: to.query }) },
+  { path: '/document/config', component: () => import('./views/certificate/CertConfigView.vue'), meta: { title: '单证清单规则', requiredAnyPermissions: ['certificate.view_certificatetemplate'] } },
+  { path: '/document/upload', component: () => import('./views/certificate/CertUploadView.vue'), meta: { title: '单证资料台账', requiredAnyPermissions: ['certificate.view_certificaterecord'] } },
+  { path: '/document/review', component: () => import('./views/certificate/CertReviewView.vue'), meta: { title: '单证审核与补件', requiredAnyPermissions: ['certificate.view_certificaterecord'] } },
+  { path: '/document/archive', component: () => import('./views/certificate/CertArchiveView.vue'), meta: { title: '单证归档收尾', requiredAnyPermissions: ['certificate.view_certificaterecord'] } },
+  { path: '/document/missing', component: () => import('./views/certificate/CertMissingView.vue'), meta: { title: '单证缺档检查', requiredAnyPermissions: ['certificate.view_certificaterecord'] } },
 
   // 6. 付款申请
-  { path: '/payment/request', component: () => import('./views/payment/PaymentRequestView.vue') },
-  { path: '/payment/record', component: () => import('./views/payment/PaymentRecordView.vue') },
-  { path: '/payment/receive', component: () => import('./views/payment/ReceivableRecordView.vue') },
-  { path: '/payment/final', component: () => import('./views/payment/FinalSettlementView.vue') },
-  { path: '/payment/ledger', component: () => import('./views/payment/AccountLedgerView.vue') },
+  { path: '/payment/request', component: () => import('./views/payment/PaymentRequestView.vue'), meta: { title: '申请与审批' } },
+  { path: '/payment/record', component: () => import('./views/payment/PaymentRecordView.vue'), meta: { title: '付款与收款' } },
+  { path: '/payment/receive', redirect: (to) => ({ path: '/payment/record', query: { ...to.query, tab: 'receivable' } }) },
+  { path: '/payment/final', component: () => import('./views/payment/FinalSettlementView.vue'), meta: { title: '尾款与台账' } },
+  { path: '/payment/ledger', redirect: (to) => ({ path: '/payment/final', query: { ...to.query, tab: 'ledger' } }) },
 
-  // 7. 物流管理
+  // 7. 运输与现场双中心（活动入口）
+  { path: '/transport/dispatch', component: () => import('./views/transport/TransportDispatchCenterView.vue'), meta: { title: '运输调度中心' } },
+  { path: '/transport/field', component: () => import('./views/transport/FieldOperationsCenterView.vue'), meta: { title: '现场作业中心' } },
+
+  // 7. 物流管理（兼容入口，继续保留）
   { path: '/logistics/railway', component: () => import('./views/logistics/RailwayPlanView.vue') },
   { path: '/logistics/arrival', component: () => import('./views/logistics/ArrivalPlanView.vue') },
   { path: '/logistics/request', component: () => import('./views/logistics/VehicleRequestView.vue') },
@@ -152,11 +163,14 @@ router.beforeEach(async (to) => {
     return to.path === '/login' ? true : '/login'
   }
   if (to.path === '/login') return '/workbench'
+  if (to.meta.requiredAnyPermissions && !session.hasAnyPerm(to.meta.requiredAnyPermissions)) {
+    return '/workbench'
+  }
 
   const sectionRules = [
     { key: 'admin', prefixes: ['/partner', '/common', '/base', '/vehicle', '/system'] },
     { key: 'business', prefixes: ['/contract', '/payment', '/document'] },
-    { key: 'transport', prefixes: ['/logistics', '/handling', '/weighing', '/field'] },
+    { key: 'transport', prefixes: ['/transport', '/logistics', '/handling', '/weighing', '/field'] },
     { key: 'quality', prefixes: ['/quality', '/settlement'] },
     { key: 'inventory', prefixes: ['/warehouse', '/report', '/alert'] },
   ]

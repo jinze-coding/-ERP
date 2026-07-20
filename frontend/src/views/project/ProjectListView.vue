@@ -1,150 +1,205 @@
 <template>
-  <div class="page-container">
-    <div class="page-header">
-      <h2>批次列表</h2>
-      <el-button type="primary" @click="openCreate">+ 新建批次</el-button>
-    </div>
+  <div class="project-list-page">
+    <PageHeader
+      eyebrow="BATCH CENTER"
+      title="批次中心"
+      description="按交易链、合同与九阶段投影查看批次执行状态。"
+    >
+      <el-button type="primary" @click="router.push('/project/new')">新建批次</el-button>
+    </PageHeader>
 
-    <div class="filter-row">
-      <el-select v-model="filterStatus" placeholder="批次状态" clearable size="small" style="width:130px" @change="loadProjects">
-        <el-option v-for="(v,k) in statusMap" :key="k" :label="v" :value="k" />
+    <section class="erp-panel filter-panel">
+      <el-input
+        v-model="filters.search"
+        clearable
+        placeholder="批次编号、名称、交易链或合同"
+        class="search-input"
+        @keyup.enter="applyFilters"
+        @clear="applyFilters"
+      />
+      <el-select v-model="filters.status" clearable placeholder="全部状态" @change="applyFilters">
+        <el-option v-for="item in projectStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
       </el-select>
-      <el-input v-model="keyword" placeholder="项目编号/名称" size="small" style="width:200px" @change="loadProjects" clearable />
-    </div>
+      <el-select v-model="filters.trade_chain" clearable filterable placeholder="全部交易链" @change="applyFilters">
+        <el-option v-for="item in tradeChains" :key="item.id" :label="`${item.chain_no} · ${item.name}`" :value="item.id" />
+      </el-select>
+      <el-select v-model="filters.contract" clearable filterable placeholder="全部合同" @change="applyFilters">
+        <el-option v-for="item in contracts" :key="item.id" :label="`${item.contract_no} · ${item.title}`" :value="item.id" />
+      </el-select>
+      <el-select v-model="filters.has_exception" clearable placeholder="异常状态" @change="applyFilters">
+        <el-option label="存在未关闭异常" value="true" />
+        <el-option label="无未关闭异常" value="false" />
+      </el-select>
+      <el-button type="primary" plain @click="applyFilters">查询</el-button>
+    </section>
 
-    <el-table :data="projects" stripe border style="margin-top:12px" row-key="id">
-      <el-table-column prop="project_no" label="项目编号" width="150" />
-      <el-table-column prop="project_name" label="项目名称" min-width="200" show-overflow-tooltip />
-      <el-table-column prop="contract.contract_no" label="关联合同" width="140">
-        <template #default="{ row }">{{ row.contract?.contract_no || '-' }}</template>
-      </el-table-column>
-      <el-table-column prop="status" label="批次状态" width="110">
-        <template #default="{ row }">
-          <el-tag :type="statusTag[row.status]">{{ statusMap[row.status] }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="start_date" label="开始日期" width="110" />
-      <el-table-column prop="end_date" label="结束日期" width="110" />
-      <el-table-column prop="exceptions" label="异常" width="70">
-        <template #default="{ row }">
-          <el-badge :value="row.exceptions?.length || 0" :max="9" :hidden="!row.exceptions?.length" />
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="300" fixed="right">
-        <template #default="{ row }">
-          <el-button size="small" type="primary" @click="router.push(`/project/${row.id}/workbench`)">工作台</el-button>
-          <el-button size="small" @click="openDetail(row)">详情</el-button>
-          <el-button size="small" @click="openTimeline(row)">时间轴</el-button>
-          <el-button size="small" type="warning" @click="openEdit(row)">编辑</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-
-    <!-- 新建/编辑弹窗 -->
-    <el-dialog v-model="dialogVisible" :title="editing.id ? '编辑批次' : '新建批次'" width="560px">
-      <el-form :model="editing" label-width="100px">
-        <el-form-item label="项目编号"><el-input v-model="editing.project_no" :disabled="!!editing.id" /></el-form-item>
-        <el-form-item label="项目名称"><el-input v-model="editing.project_name" /></el-form-item>
-        <el-form-item label="关联合同">
-          <el-select v-model="editing.contract" value-key="id" style="width:100%" clearable filterable>
-            <el-option v-for="c in contracts" :key="c.id" :label="`${c.contract_no} - ${c.title}`" :value="c.id" />
-          </el-select>
-        </el-form-item>
-        <el-row :gutter="12">
-          <el-col :span="12"><el-form-item label="开始日期"><el-date-picker v-model="editing.start_date" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="结束日期"><el-date-picker v-model="editing.end_date" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
-        </el-row>
-        <el-form-item label="批次状态">
-          <el-select v-model="editing.status" style="width:100%">
-            <el-option v-for="(v,k) in statusMap" :key="k" :label="v" :value="k" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="备注"><el-input v-model="editing.remark" type="textarea" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="dialogVisible=false">取消</el-button>
-        <el-button type="primary" @click="saveProject">保存</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 详情弹窗 -->
-    <el-dialog v-model="detailVisible" title="批次详情" width="600px">
-      <el-descriptions :column="2" border v-if="detail">
-        <el-descriptions-item label="项目编号">{{ detail.project_no }}</el-descriptions-item>
-        <el-descriptions-item label="批次状态">
-          <el-tag :type="statusTag[detail.status]">{{ statusMap[detail.status] }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="项目名称" :span="2">{{ detail.project_name }}</el-descriptions-item>
-        <el-descriptions-item label="关联合同">{{ detail.contract?.contract_no || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="开始日期">{{ detail.start_date || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="结束日期">{{ detail.end_date || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="备注" :span="2">{{ detail.remark || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="创建时间">{{ detail.created_at }}</el-descriptions-item>
-      </el-descriptions>
-      <el-divider>关联异常</el-divider>
-      <el-table :data="detail.exceptions || []" stripe size="small">
-        <el-table-column prop="exception_no" label="异常编号" width="130" />
-        <el-table-column prop="exception_type" label="类型" width="100" />
-        <el-table-column prop="description" label="描述" />
-        <el-table-column prop="status" label="状态" width="80">
-          <template #default="{ row }"><el-tag size="small">{{ row.status }}</el-tag></template>
+    <section class="erp-panel table-panel">
+      <el-table v-loading="loading" :data="projects" row-key="id" stripe>
+        <el-table-column label="批次 / 交易链" min-width="250" fixed="left">
+          <template #default="{ row }">
+            <button class="batch-link" type="button" @click="openWorkbench(row)">{{ row.project_no }}</button>
+            <strong class="batch-name">{{ row.project_name }}</strong>
+            <span class="muted">{{ row.trade_chain_no || '待关联交易链' }}<template v-if="row.trade_chain_name"> · {{ row.trade_chain_name }}</template></span>
+          </template>
+        </el-table-column>
+        <el-table-column label="合同摘要" min-width="230">
+          <template #default="{ row }">
+            <div v-if="row.contracts?.length" class="contract-stack">
+              <span v-for="item in row.contracts.slice(0, 3)" :key="item.id">
+                <em>{{ item.role_label }}</em>{{ item.contract_no }}<b v-if="item.is_primary">主</b>
+              </span>
+              <small v-if="row.contracts.length > 3">另有 {{ row.contracts.length - 3 }} 份合同</small>
+            </div>
+            <span v-else class="muted">待关联合同</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="126">
+          <template #default="{ row }">
+            <el-tag :type="projectStatusType(row.status)">{{ projectStatusLabel(row.status) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="计划 / 实收" width="150" align="right">
+          <template #default="{ row }">
+            <strong>{{ formatWeight(row.planned_qty) }}</strong>
+            <span class="muted">实收 {{ formatWeight(row.actual_qty) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="九阶段" min-width="270">
+          <template #default="{ row }">
+            <div class="stage-strip" :title="stageSummary(row)">
+              <span v-for="stage in row.stages" :key="stage.key" :class="`stage-dot stage-dot--${stage.state}`" />
+              <strong>{{ row.progress }}%</strong>
+            </div>
+            <span class="muted next-action">下一步：{{ row.next_action?.title || '查看批次' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="阻断 / 异常" min-width="180">
+          <template #default="{ row }">
+            <el-tag v-if="row.blockers?.length" type="danger" effect="plain">{{ row.blockers.length }} 项阻断</el-tag>
+            <el-tag v-else type="success" effect="plain">无系统阻断</el-tag>
+            <span class="muted">未关闭异常 {{ row.active_exception_count || 0 }} 项</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="更新时间" width="150">
+          <template #default="{ row }">{{ formatDateTime(row.updated_at) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="190" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openWorkbench(row)">工作台</el-button>
+            <el-button link @click="router.push(`/project/${row.id}/edit`)">{{ row.status === 'draft' ? '编辑' : '查看' }}</el-button>
+            <el-button link @click="router.push(`/project/${row.id}/timeline`)">时间轴</el-button>
+          </template>
         </el-table-column>
       </el-table>
-    </el-dialog>
+
+      <div v-if="!loading && !projects.length" class="empty-state">没有符合当前筛选条件的批次。</div>
+      <el-pagination
+        v-model:current-page="pagination.page"
+        v-model:page-size="pagination.pageSize"
+        :total="pagination.total"
+        :page-sizes="[10, 20, 50]"
+        layout="total, sizes, prev, pager, next, jumper"
+        background
+        @current-change="loadProjects"
+        @size-change="changePageSize"
+      />
+    </section>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import api from '@/api/axios'
-import { useRouter } from 'vue-router'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import api from '@/api/axios'
+import PageHeader from '@/components/PageHeader.vue'
+import {
+  projectStatusLabel,
+  projectStatusOptions,
+  projectStatusType,
+  stageStateLabel,
+} from '@/config/project'
 
 const router = useRouter()
-const projects = ref([]), contracts = ref([])
-const dialogVisible = ref(false), detailVisible = ref(false)
-const editing = ref({}), detail = ref(null)
-const filterStatus = ref(''), keyword = ref('')
-
-const statusMap = { draft:'草稿', confirmed:'已确认', in_progress:'执行中', completed:'已完成', cancelled:'已取消' }
-const statusTag = { draft:'info', confirmed:'', in_progress:'primary', completed:'success', cancelled:'danger' }
+const loading = ref(false)
+const projects = ref([])
+const contracts = ref([])
+const tradeChains = ref([])
+const filters = reactive({ search: '', status: '', trade_chain: '', contract: '', has_exception: '' })
+const pagination = reactive({ page: 1, pageSize: 20, total: 0 })
 
 const loadProjects = async () => {
-  const { data } = await api.get('project/projects/')
-  let list = data.results || data
-  if (filterStatus.value) list = list.filter(p => p.status === filterStatus.value)
-  if (keyword.value) {
-    const kw = keyword.value.toLowerCase()
-    list = list.filter(p => (p.project_no||'').toLowerCase().includes(kw) || (p.project_name||'').toLowerCase().includes(kw))
+  loading.value = true
+  try {
+    const { data } = await api.get('/project/projects/', {
+      params: {
+        page: pagination.page,
+        page_size: pagination.pageSize,
+        ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== '' && value !== null)),
+      },
+    })
+    projects.value = data.results || data
+    pagination.total = data.count ?? projects.value.length
+  } catch (error) {
+    projects.value = []
+    ElMessage.error(error.response?.data?.detail || '批次列表加载失败')
+  } finally {
+    loading.value = false
   }
-  projects.value = list
 }
-const loadContracts = async () => {
-  const { data } = await api.get('contract/contracts/')
-  contracts.value = data.results || data
+
+const loadOptions = async () => {
+  const [chainResponse, contractResponse] = await Promise.all([
+    api.get('/project/trade-chains/', { params: { page_size: 200 } }),
+    api.get('/contract/contracts/', { params: { page_size: 500 } }),
+  ])
+  tradeChains.value = chainResponse.data.results || chainResponse.data
+  contracts.value = contractResponse.data.results || contractResponse.data
 }
-const openCreate = () => { editing.value = { status: 'draft' }; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, contract: row.contract?.id }; dialogVisible.value = true }
-const openDetail = async (row) => {
-  const { data } = await api.get(`project/projects/${row.id}/`)
-  detail.value = data; detailVisible.value = true
-}
-const openTimeline = (row) => { router.push(`/project/timeline/${row.id}`) }
-const saveProject = async () => {
-  const id = editing.value.id
-  const method = id ? 'put' : 'post'
-  const url = id ? `project/projects/${id}/` : 'project/projects/'
-  await api[method](url, editing.value)
-  dialogVisible.value = false
-  ElMessage.success('保存成功')
-  loadProjects()
-}
-onMounted(() => { loadProjects(); loadContracts() })
+
+const applyFilters = () => { pagination.page = 1; loadProjects() }
+const changePageSize = () => { pagination.page = 1; loadProjects() }
+const openWorkbench = (row) => router.push(`/project/${row.id}/workbench`)
+const formatWeight = (value) => value === null || value === undefined || value === ''
+  ? '待确认'
+  : `${Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 3 })} 吨`
+const formatDateTime = (value) => value
+  ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(value))
+  : '—'
+const stageSummary = (row) => (row.stages || []).map((item) => `${item.label}：${stageStateLabel(item.state)}`).join('；')
+
+onMounted(async () => {
+  await Promise.allSettled([loadOptions(), loadProjects()])
+})
 </script>
 
 <style scoped>
-.page-container { padding: 16px; }
-.page-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px }
-.page-header h2 { margin:0 }
-.filter-row { display:flex; gap:10px; align-items:center; margin-bottom:8px }
+.project-list-page { width: 100%; }
+.filter-panel { display: grid; grid-template-columns: minmax(260px, 1.5fr) repeat(4, minmax(150px, 1fr)) auto; gap: 10px; align-items: center; margin-bottom: 16px; }
+.filter-panel :deep(.el-select) { width: 100%; }
+.table-panel { padding: 0; overflow: hidden; }
+.table-panel :deep(.el-table) { border-radius: var(--erp-radius-md); }
+.table-panel :deep(.el-pagination) { justify-content: flex-end; padding: 16px; border-top: 1px solid var(--erp-border); }
+.batch-link { padding: 0; border: 0; background: none; color: var(--erp-primary); font-weight: 800; cursor: pointer; }
+.batch-name, .muted { display: block; }
+.batch-name { margin-top: 4px; color: var(--erp-navy-900); font-size: 13px; }
+.muted { margin-top: 4px; color: var(--erp-text-muted); font-size: 12px; line-height: 1.45; }
+.contract-stack { display: grid; gap: 4px; }
+.contract-stack span { color: var(--erp-navy-800); font-size: 12px; }
+.contract-stack em { display: inline-block; min-width: 44px; color: var(--erp-text-muted); font-style: normal; }
+.contract-stack b { margin-left: 5px; padding: 1px 4px; border-radius: 3px; background: #eaf3fb; color: var(--erp-primary); font-size: 10px; }
+.contract-stack small { color: var(--erp-text-muted); }
+.stage-strip { display: flex; align-items: center; gap: 5px; }
+.stage-strip strong { margin-left: 6px; color: var(--erp-navy-900); font-size: 12px; }
+.stage-dot { width: 18px; height: 7px; border-radius: 8px; background: #dce2e8; }
+.stage-dot--complete, .stage-dot--not_applicable { background: var(--erp-success); }
+.stage-dot--in_progress { background: var(--erp-primary); }
+.stage-dot--manual_confirm { background: var(--erp-warning); }
+.stage-dot--blocked { background: var(--erp-danger); }
+.next-action { max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.empty-state { padding: 42px; text-align: center; color: var(--erp-text-muted); }
+@media (max-width: 1550px) {
+  .filter-panel { grid-template-columns: minmax(260px, 2fr) repeat(2, minmax(160px, 1fr)) auto; }
+  .filter-panel > :nth-child(4), .filter-panel > :nth-child(5) { grid-row: 2; }
+}
 </style>

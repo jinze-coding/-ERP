@@ -32,10 +32,10 @@
 
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="task_no" label="任务编号" width="150" />
-      <el-table-column prop="vehicle.plate_no" label="车牌号" width="110" />
-      <el-table-column prop="driver.name" label="主驾司机" width="100" />
-      <el-table-column prop="origin_site.name" label="发货站" min-width="120" />
-      <el-table-column prop="destination_site.name" label="目的站" min-width="120" />
+      <el-table-column prop="vehicle_plate" label="车牌号" width="110" />
+      <el-table-column prop="driver_name" label="主驾司机" width="100" />
+      <el-table-column prop="origin_site_name" label="发货站" min-width="120" />
+      <el-table-column prop="destination_site_name" label="目的站" min-width="120" />
       <el-table-column prop="cargo_weight" label="载重(吨)" width="90" align="right" />
       <el-table-column prop="status" label="状态" width="110">
         <template #default="{ row }">
@@ -45,10 +45,10 @@
       <el-table-column label="时间节点" width="300">
         <template #default="{ row }">
           <div class="timeline-cell">
-            <span v-if="row.loading_finished_at" class="time-node ok">装:{row.loading_finished_at?.slice(5,16)}</span>
-            <span v-if="row.depart_at" class="time-node ok">发:{row.depart_at?.slice(5,16)}</span>
-            <span v-if="row.arrive_at" class="time-node ok">到:{row.arrive_at?.slice(5,16)}</span>
-            <span v-if="!row.depart_at && row.loading_finished_at" class="time-node warn">待发车</span>
+            <span v-if="row.status === 'pending_depart'" class="time-node ok">装车完成</span>
+            <span v-if="row.actual_departure_time" class="time-node ok">发:{{ row.actual_departure_time.slice(5, 16) }}</span>
+            <span v-if="row.actual_arrival_time" class="time-node ok">到:{{ row.actual_arrival_time.slice(5, 16) }}</span>
+            <span v-if="row.status === 'pending_depart'" class="time-node warn">待发车</span>
             <span v-if="row.status==='in_transit' && isOverdue(row)" class="time-node danger">超时!</span>
           </div>
         </template>
@@ -66,18 +66,18 @@
     <el-dialog v-model="detailVisible" title="任务详情" width="600px">
       <el-descriptions :column="2" border v-if="detail">
         <el-descriptions-item label="任务编号">{{ detail.task_no }}</el-descriptions-item>
-        <el-descriptions-item label="批次">{{ detail.project?.project_no }}</el-descriptions-item>
-        <el-descriptions-item label="车牌号">{{ detail.vehicle?.plate_no }}</el-descriptions-item>
-        <el-descriptions-item label="主驾">{{ detail.driver?.name }}</el-descriptions-item>
-        <el-descriptions-item label="押运员">{{ detail.escort?.name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="批次">{{ detail.project_no || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="车牌号">{{ detail.vehicle_plate || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="主驾">{{ detail.driver_name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="押运员">{{ detail.escort_name || '-' }}</el-descriptions-item>
         <el-descriptions-item label="货物描述">{{ detail.cargo_description || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="发货站点">{{ detail.origin_site?.name }}</el-descriptions-item>
-        <el-descriptions-item label="目的站点">{{ detail.destination_site?.name }}</el-descriptions-item>
+        <el-descriptions-item label="发货站点">{{ detail.origin_site_name }}</el-descriptions-item>
+        <el-descriptions-item label="目的站点">{{ detail.destination_site_name }}</el-descriptions-item>
         <el-descriptions-item label="载重">{{ detail.cargo_weight }}吨</el-descriptions-item>
         <el-descriptions-item label="状态"><el-tag :type="statusTag[detail.status]">{{ statusMap[detail.status] }}</el-tag></el-descriptions-item>
-        <el-descriptions-item label="装货完成">{{ detail.loading_finished_at }}</el-descriptions-item>
-        <el-descriptions-item label="发车时间">{{ detail.depart_at }}</el-descriptions-item>
-        <el-descriptions-item label="到达时间">{{ detail.arrive_at }}</el-descriptions-item>
+        <el-descriptions-item label="计划出发">{{ detail.planned_departure_time || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="发车时间">{{ detail.actual_departure_time || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="到达时间">{{ detail.actual_arrival_time || '-' }}</el-descriptions-item>
         <el-descriptions-item label="完成时间">{{ detail.completed_at }}</el-descriptions-item>
       </el-descriptions>
     </el-dialog>
@@ -88,43 +88,50 @@
 import { ref, computed, onMounted } from 'vue'
 import api from '@/api/axios'
 import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 
 const records = ref([])
 const detailVisible = ref(false), detail = ref(null)
 const filterStatus = ref(''), keyword = ref('')
-const statusMap = { created:'已创建', loading:'装货中', loaded:'已装货', in_transit:'运输中', arrived:'已到达', unloading:'卸货中', unloaded:'已卸货', completed:'已完成', cancelled:'已取消' }
-const statusTag = { created:'info', loading:'', loaded:'warning', in_transit:'primary', arrived:'success', unloading:'warning', unloaded:'success', completed:'success', cancelled:'danger' }
+const statusMap = { pending_assign:'待分配', assigned:'已分配', pending_depart:'待出发', in_transit:'运输中', arrived:'已到达', completed:'已完成', exception:'异常中', cancelled:'已取消' }
+const statusTag = { pending_assign:'info', assigned:'', pending_depart:'warning', in_transit:'primary', arrived:'success', completed:'success', exception:'danger', cancelled:'danger' }
 
 const stats = computed(() => {
   const today = new Date().toISOString().slice(0,10)
   return {
     inTransit: records.value.filter(r => r.status === 'in_transit').length,
     delayed: records.value.filter(r => r.status === 'in_transit' && isOverdue(r)).length,
-    loaded: records.value.filter(r => r.status === 'loaded').length,
+    loaded: records.value.filter(r => r.status === 'pending_depart').length,
     arrived: records.value.filter(r => r.status === 'arrived').length,
     completed: records.value.filter(r => r.completed_at && r.completed_at.startsWith(today)).length,
   }
 })
 
 const isOverdue = (row) => {
-  if (!row.depart_at) return false
-  const hours = (Date.now() - new Date(row.depart_at)) / 3600000
-  return hours > 24 // 运输超过24小时预警
+  if (!row.planned_arrival_time || row.actual_arrival_time) return false
+  return Date.now() > new Date(row.planned_arrival_time).getTime()
 }
 
 const loadData = async () => {
-  const { data } = await api.get('logistics/tasks/')
-  let list = (data.results || data)
-  if (filterStatus.value) list = list.filter(r => r.status === filterStatus.value)
-  if (keyword.value) list = list.filter(r => (r.task_no||'').includes(keyword.value) || (r.vehicle?.plate_no||'').includes(keyword.value))
-  records.value = list
+  try {
+    records.value = await fetchAllPages(api, 'logistics/tasks/', {
+      params: { status: filterStatus.value || undefined, search: keyword.value.trim() || undefined },
+    })
+  } catch (error) {
+    records.value = []
+    ElMessage.error(apiErrorMessage(error, '在途任务加载失败。'))
+  }
 }
 const openDetail = async (row) => {
-  const { data } = await api.get(`logistics/tasks/${row.id}/`)
-  detail.value = data
-  detailVisible.value = true
+  try {
+    const { data } = await api.get(`logistics/tasks/${row.id}/`)
+    detail.value = data
+    detailVisible.value = true
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '任务详情加载失败。'))
+  }
 }
-const openException = (row) => {
+const openException = () => {
   // 跳转到运输异常页面
   window.location.hash = '#/logistics/exception'
 }

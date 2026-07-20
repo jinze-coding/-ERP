@@ -6,41 +6,44 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from django.contrib.auth.models import User
 from apps.common.upload_views import FileUploadView
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def me(request):
-    if request.user.is_authenticated:
-        profile = getattr(request.user, 'profile', None)
-        roles = []
-        permissions = []
-        if profile:
-            roles = list(profile.roles.filter(is_active=True).values_list('code', flat=True))
-            for role in profile.roles.filter(is_active=True):
-                if role.permissions == ['*']:
-                    permissions = ['*']
-                    break
-                permissions.extend(role.permissions or [])
-        return Response({
-            'username': request.user.username,
-            'is_admin': request.user.is_staff,
-            'is_superuser': request.user.is_superuser,
-            'roles': roles,
-            'permissions': list(set(permissions)),
-        })
-    return Response({'error': '未登录'}, status=401)
+    if not request.user.is_authenticated:
+        return Response({'error': '未登录'}, status=401)
+    if not request.user.is_active:
+        return Response({'detail': '当前用户已停用。'}, status=403)
 
-@api_view(['GET', 'POST'])
-@permission_classes([IsAuthenticated])
-def user_list(request):
-    if request.method == 'GET':
-        users = User.objects.all().values('id', 'username', 'email', 'is_staff', 'is_active', 'date_joined')
-        return Response(list(users))
+    profile = getattr(request.user, 'profile', None)
+    if profile is not None and not profile.is_active and not request.user.is_superuser:
+        return Response({'detail': '当前用户档案已停用。'}, status=403)
+
+    active_roles = profile.roles.filter(is_active=True) if profile else []
+    roles = list(active_roles.values_list('code', flat=True)) if profile else []
+    is_system_admin = request.user.is_superuser or 'system_admin' in roles
+    permissions = []
+    if is_system_admin:
+        permissions = ['*']
+        if request.user.is_superuser and 'system_admin' not in roles:
+            roles.append('system_admin')
     else:
-        u = User.objects.create_user(request.data['username'], request.data.get('email', ''), request.data['password'])
-        return Response({'id': u.id, 'username': u.username})
+        for role in active_roles:
+            permissions.extend(
+                permission
+                for permission in (role.permissions or [])
+                if permission != '*'
+            )
+        permissions = sorted(set(permissions))
+
+    return Response({
+        'username': request.user.username,
+        'is_admin': is_system_admin,
+        'is_superuser': request.user.is_superuser,
+        'roles': roles,
+        'permissions': permissions,
+    })
 
 urlpatterns = [
     path('admin/', admin.site.urls),
@@ -56,7 +59,6 @@ urlpatterns = [
     path('api/warehouse/', include('apps.warehouse.urls')),
     path('api/project/', include('apps.project.urls')),
     path('api/weighing/', include('apps.weighing.urls')),
-    path('api/system/users/', user_list, name='user_list'),
     path('api/templates/', include('apps.templates.urls')),
     path('api/base/', include('apps.base_info.urls')),
     path('api/certificate/', include('apps.certificate.urls')),

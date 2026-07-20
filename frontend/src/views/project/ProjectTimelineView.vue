@@ -1,171 +1,88 @@
 <template>
-  <div class="page-container">
-    <div class="page-header">
-      <h2>批次时间轴 — {{ project?.project_no }}</h2>
-      <el-button size="small" @click="$router.back()">返回</el-button>
-    </div>
-
-    <el-card v-if="project" shadow="never" style="margin-bottom:16px">
-      <el-descriptions :column="3" size="small">
-        <el-descriptions-item label="项目名称">{{ project.project_name }}</el-descriptions-item>
-        <el-descriptions-item label="批次状态">
-          <el-tag :type="statusTag[project.status]">{{ statusMap[project.status] }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="关联合同">{{ project.contract?.contract_no || '-' }}</el-descriptions-item>
-      </el-descriptions>
-    </el-card>
-
-    <!-- 真实状态历史时间轴 -->
-    <el-card shadow="never">
-      <div slot="header" style="font-weight:bold;font-size:14px">📋 生命周期事件</div>
-      <el-timeline v-if="history.length">
+  <div class="project-timeline-page">
+    <PageHeader
+      eyebrow="AUDIT TIMELINE"
+      :title="`${project.project_no || ''} 统一时间轴`"
+      description="按源业务事实倒序展示状态、异常、资金、铁路、运输、称重、质检和结算事件。"
+    >
+      <el-button @click="router.push(`/project/${projectId}/workbench`)">返回工作台</el-button>
+      <el-button type="primary" @click="load">刷新</el-button>
+    </PageHeader>
+    <section class="erp-panel timeline-panel" v-loading="loading">
+      <el-timeline v-if="events.length">
         <el-timeline-item
-          v-for="(h, idx) in history"
-          :key="h.id"
-          :color="eventColor[h.event_type]"
-          :timestamp="h.event_time"
+          v-for="item in events"
+          :key="`${item.source_type}-${item.source_id}-${item.happened_at}`"
+          :timestamp="formatDateTime(item.happened_at)"
           placement="top"
+          :type="sourceType(item.source_type)"
         >
-          <el-card shadow="never" class="event-card">
-            <div class="event-type">
-              <el-tag size="small" :type="eventTag[h.event_type]">{{ eventLabel[h.event_type] }}</el-tag>
-            </div>
-            <div class="event-remark">{{ h.remark }}</div>
-            <div class="event-meta" v-if="h.from_status || h.to_status">
-              <span v-if="h.from_status">{{ statusMap[h.from_status] || h.from_status }}</span>
-              <span v-if="h.from_status && h.to_status"> → </span>
-              <span v-if="h.to_status">{{ statusMap[h.to_status] || h.to_status }}</span>
-            </div>
-            <div class="event-operator">操作人：{{ h.operator || '系统' }}</div>
-          </el-card>
+          <article class="event-card">
+            <div><el-tag size="small" effect="plain">{{ sourceLabel(item.source_type) }}</el-tag><strong>{{ item.title }}</strong></div>
+            <p>{{ item.summary || '—' }}</p>
+            <footer><span>{{ item.operator ? `操作人：${item.operator}` : '系统事实' }}</span><el-button v-if="item.route" link type="primary" @click="router.push(item.route)">查看来源</el-button></footer>
+          </article>
         </el-timeline-item>
       </el-timeline>
-      <el-empty v-else description="暂无历史记录" />
-    </el-card>
-
-    <!-- 其他关联事件 -->
-    <el-card shadow="never" style="margin-top:16px">
-      <div slot="header" style="font-weight:bold;font-size:14px">⚠️ 异常记录</div>
-      <el-table v-if="exceptions.length" :data="exceptions" stripe size="small">
-        <el-table-column prop="exception_no" label="异常编号" width="140" />
-        <el-table-column prop="exception_type" label="类型" width="110">
-          <template #default="{ row }">{{ typeMap[row.exception_type] }}</template>
-        </el-table-column>
-        <el-table-column prop="description" label="描述" min-width="200" />
-        <el-table-column prop="severity" label="严重程度" width="90">
-          <template #default="{ row }">
-            <el-tag :type="severityTag[row.severity]" size="small">{{ severityMap[row.severity] }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag :type="exceptionStatusTag[row.status]" size="small">{{ exceptionStatusMap[row.status] }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="created_at" label="上报时间" width="160" />
-      </el-table>
-      <el-empty v-else description="无异常记录" />
-    </el-card>
-
-    <!-- 关联过磅记录 -->
-    <el-card shadow="never" style="margin-top:16px">
-      <div slot="header" style="font-weight:bold;font-size:14px">⚖️ 过磅记录</div>
-      <el-table v-if="weighings.length" :data="weighings" stripe size="small">
-        <el-table-column prop="weighing_no" label="过磅单号" width="150" />
-        <el-table-column prop="weighing_type" label="类型" width="130">
-          <template #default="{ row }"><el-tag size="small" :type="weighingTag[row.weighing_type]">{{ weighingMap[row.weighing_type] }}</el-tag></template>
-        </el-table-column>
-        <el-table-column prop="weight" label="重量(吨)" width="100"><template #default="{ row }"><b>{{ row.weight }}</b></template></el-table-column>
-        <el-table-column prop="weighing_time" label="过磅时间" width="160" />
-        <el-table-column prop="remark" label="备注" />
-      </el-table>
-      <el-empty v-else description="无过磅记录" />
-    </el-card>
-
-    <!-- 关联付款记录 -->
-    <el-card shadow="never" style="margin-top:16px">
-      <div slot="header" style="font-weight:bold;font-size:14px">💰 关联合同付款阶段</div>
-      <el-table v-if="paymentStages.length" :data="paymentStages" stripe size="small">
-        <el-table-column prop="stage_name" label="阶段名称" />
-        <el-table-column prop="stage_ratio" label="比例" width="80"><template #default="{row}">{{row.stage_ratio}}%</template></el-table-column>
-        <el-table-column prop="stage_amount" label="金额" width="120"><template #default="{row}">¥{{ Number(row.stage_amount||0).toLocaleString() }}</template></el-table-column>
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{row}"><el-tag size="small" :type="row.status==='paid'?'success':'warning'">{{ row.status==='paid'?'已付款':'待付款' }}</el-tag></template>
-        </el-table-column>
-      </el-table>
-      <el-empty v-else description="无关联付款阶段" />
-    </el-card>
+      <div v-else-if="!loading" class="empty-state">暂无可展示事件。</div>
+      <el-pagination
+        v-model:current-page="pagination.page"
+        :page-size="pagination.pageSize"
+        :total="pagination.total"
+        layout="total, prev, pager, next"
+        background
+        @current-change="load"
+      />
+    </section>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { useRoute, useRouter } from 'vue-router'
 import api from '@/api/axios'
+import PageHeader from '@/components/PageHeader.vue'
 
 const route = useRoute()
-const project = ref(null)
-const history = ref([])
-const exceptions = ref([])
-const weighings = ref([])
-const paymentStages = ref([])
-
-const statusMap = {
-  draft:'草稿', pending_doc:'待上传资料', pending_approval:'待审核', approved:'审核通过',
-  pending_payment:'待付款', paid:'已付款', pending_vehicle:'待请车', vehicle_assigned:'已派车',
-  loading:'装车中', departed:'已发运', in_transit:'在途', arrived:'已到站',
-  pending_unload:'待卸货', unloading:'卸货中', unloaded:'已卸货',
-  pending_weighing:'待过磅确认', pending_quality:'待质检', pending_settlement:'待结算',
-  settled:'已结算', archived:'已归档', exception:'异常处理中',
+const router = useRouter()
+const projectId = computed(() => route.params.id)
+const project = reactive({})
+const events = ref([])
+const loading = ref(false)
+const pagination = reactive({ page: 1, pageSize: 20, total: 0 })
+const load = async () => {
+  loading.value = true
+  try {
+    const [projectResponse, timelineResponse] = await Promise.all([
+      api.get(`/project/projects/${projectId.value}/`),
+      api.get(`/project/projects/${projectId.value}/timeline/`, { params: { page: pagination.page, page_size: pagination.pageSize } }),
+    ])
+    Object.assign(project, projectResponse.data)
+    events.value = timelineResponse.data.results || timelineResponse.data
+    pagination.total = timelineResponse.data.count ?? events.value.length
+  } catch (error) { ElMessage.error(error.response?.data?.detail || '统一时间轴加载失败') }
+  finally { loading.value = false }
 }
-const statusTag = {
-  draft:'info', pending_doc:'info', pending_approval:'warning', approved:'success',
-  pending_payment:'warning', paid:'success', pending_vehicle:'info', vehicle_assigned:'primary',
-  loading:'primary', departed:'primary', in_transit:'primary', arrived:'success',
-  pending_unload:'warning', unloading:'primary', unloaded:'success',
-  pending_weighing:'info', pending_quality:'info', pending_settlement:'warning',
-  settled:'success', archived:'info', exception:'danger',
+const labels = {
+  project_status: '批次状态', project_exception: '批次异常', payment_record: '付款', receivable_record: '收款',
+  railway_plan: '铁路', transport_task: '汽车运输', weighing_record: '称重', inspection_request: '送检',
+  quality_report: '质检报告', purchase_settlement: '采购结算', sales_settlement: '销售结算',
 }
-
-const eventLabel = { created:'创建', status_change:'状态变更', contract_linked:'关联合同', weighing_recorded:'过磅记录', exception_reported:'异常上报', exception_resolved:'异常解决', document_attached:'单证附件', payment_recorded:'付款记录', transport_started:'运输开始', transport_arrived:'运输到达', completed:'完成' }
-const eventColor = { created:'#409EFF', status_change:'#E6A23C', contract_linked:'#67C23A', weighing_recorded:'#909399', exception_reported:'#F56C6C', exception_resolved:'#67C23A', document_attached:'#909399', payment_recorded:'#E6A23C', transport_started:'#409EFF', transport_arrived:'#67C23A', completed:'#67C23A' }
-const eventTag = { created:'', status_change:'warning', contract_linked:'success', weighing_recorded:'info', exception_reported:'danger', exception_resolved:'success', document_attached:'info', payment_recorded:'warning', transport_started:'primary', transport_arrived:'success', completed:'success' }
-
-const typeMap = { quality:'质量问题', transport:'运输异常', weighing:'过磅异常', document:'单证异常', damage:'货损异常', delay:'延迟异常', other:'其他' }
-const severityMap = { low:'轻微', medium:'中等', high:'严重' }
-const severityTag = { low:'info', medium:'warning', high:'danger' }
-const exceptionStatusMap = { reported:'已上报', handling:'处理中', resolved:'已解决', closed:'已关闭' }
-const exceptionStatusTag = { reported:'warning', handling:'', resolved:'success', closed:'info' }
-
-const weighingMap = { tare:'皮重（空车）', gross_loaded:'毛重（装货后）', gross_arrived:'毛重（到货后）' }
-const weighingTag = { tare:'info', gross_loaded:'warning', gross_arrived:'success' }
-
-const loadTimeline = async () => {
-  // 加载项目详情（含历史、异常）
-  const { data } = await api.get(`project/projects/${route.params.id}/`)
-  project.value = data
-  history.value = (data.status_history || []).sort((a, b) => ((a.event_time||'').localeCompare(b.event_time||'')))
-  exceptions.value = data.exceptions || []
-  // 加载关联的过磅记录
-  if (data.contract?.id) {
-    const { data: wData } = await api.get(`weighing/records/?project=${data.id}`)
-    weighings.value = wData.results || wData
-    // 加载付款阶段
-    const { data: pData } = await api.get(`contract/payment-stages/?contract=${data.contract.id}`)
-    paymentStages.value = pData.results || pData
-  }
-}
-
-onMounted(loadTimeline)
+const sourceLabel = (value) => labels[value] || value
+const sourceType = (value) => value === 'project_exception' ? 'danger' : value.includes('settlement') ? 'success' : value.includes('payment') || value.includes('receivable') ? 'warning' : 'primary'
+const formatDateTime = (value) => value ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(value)) : '—'
+onMounted(load)
 </script>
 
 <style scoped>
-.page-container { padding: 16px; }
-.page-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px }
-.page-header h2 { margin:0; font-size:16px }
-.event-card { padding: 2px 0 }
-.event-type { margin-bottom:6px }
-.event-remark { color:#333; font-size:13px; margin-bottom:4px }
-.event-meta { color:#409EFF; font-size:12px; margin-bottom:4px }
-.event-operator { color:#aaa; font-size:12px }
+.project-timeline-page { width: 100%; max-width: 1500px; margin: 0 auto; }
+.timeline-panel { min-height: 420px; }
+.event-card { padding: 12px 14px; border: 1px solid var(--erp-border); border-radius: 6px; background: var(--erp-surface-soft); }
+.event-card > div { display: flex; align-items: center; gap: 10px; }
+.event-card strong { color: var(--erp-navy-900); }
+.event-card p { margin: 9px 0; color: var(--erp-text-secondary); font-size: 13px; }
+.event-card footer { display: flex; align-items: center; justify-content: space-between; color: var(--erp-text-muted); font-size: 12px; }
+.timeline-panel :deep(.el-pagination) { justify-content: flex-end; margin-top: 18px; }
+.empty-state { padding: 42px; text-align: center; color: var(--erp-text-muted); }
 </style>

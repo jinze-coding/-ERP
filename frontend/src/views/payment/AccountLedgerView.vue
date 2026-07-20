@@ -38,8 +38,8 @@
 
     <el-table :data="ledger" stripe border row-key="id">
       <el-table-column prop="partner.name" label="往来单位" min-width="200" />
-      <el-table-column prop="partner.type" label="类型" width="90">
-        <template #default="{ row }"><el-tag size="small">{{ row.partner.type === 'supplier' ? '供应商' : row.partner.type === 'customer' ? '客户' : '两者' }}</el-tag></template>
+      <el-table-column prop="partner.partner_type" label="类型" width="110">
+        <template #default="{ row }"><el-tag size="small">{{ partnerTypeLabel(row.partner.partner_type) }}</el-tag></template>
       </el-table-column>
       <el-table-column prop="totalReceivable" label="应收(我方收款)" width="150" align="right">
         <template #default="{ row }"><span style="color:#67C23A">¥{{ row.totalReceivable.toLocaleString() }}</span></template>
@@ -69,17 +69,25 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 
 const router = useRouter()
 const allRecords = ref([]), partners = ref([])
 
 const ledger = computed(() => {
   const map = {}
+  const partnerMap = new Map(partners.value.map((partner) => [partner.id, partner]))
   allRecords.value.forEach(r => {
-    const pid = r.partner?.id
+    const pid = r.partner
     if (!pid) return
     if (!map[pid]) {
-      map[pid] = { partner: r.partner, totalReceivable: 0, totalPayable: 0, recordCount: 0 }
+      map[pid] = {
+        partner: partnerMap.get(pid) || { id: pid, name: r.partner_name || '未知往来单位', partner_type: '' },
+        totalReceivable: 0,
+        totalPayable: 0,
+        recordCount: 0,
+      }
     }
     if (r.payment_no) {
       map[pid].totalPayable += Number(r.amount || 0)
@@ -106,18 +114,25 @@ const stats = computed(() => {
 
 const goPayments = (row) => router.push(`/payment/record?partner=${row.partner.id}`)
 const goReceivables = (row) => router.push(`/payment/receive?partner=${row.partner.id}`)
+const partnerTypeLabel = (value) => ({
+  supplier: '供应商', first_buyer: '第一买家', second_buyer: '第二买家',
+  logistics: '物流商', receiving_unit: '收货单位', both: '供应商/客户',
+}[value] || '未分类')
 
 const loadAll = async () => {
-  const [pays, recs, parts] = await Promise.all([
-    api.get('payment/records/').catch(() => ({ data: [] })),
-    api.get('payment/receivables/').catch(() => ({ data: [] })),
-    api.get('partner/partners/').catch(() => ({ data: [] })),
-  ])
-  allRecords.value = [
-    ...(pays.data.results || pays.data || []),
-    ...(recs.data.results || recs.data || []),
-  ]
-  partners.value = parts.data.results || parts.data || []
+  try {
+    const [pays, recs, parts] = await Promise.all([
+      fetchAllPages(api, 'payment/records/'),
+      fetchAllPages(api, 'payment/receivables/'),
+      fetchAllPages(api, 'partner/partners/'),
+    ])
+    partners.value = parts
+    allRecords.value = [...pays, ...recs]
+  } catch (error) {
+    allRecords.value = []
+    partners.value = []
+    ElMessage.error(apiErrorMessage(error, '应收应付台账加载失败。'))
+  }
 }
 
 onMounted(loadAll)

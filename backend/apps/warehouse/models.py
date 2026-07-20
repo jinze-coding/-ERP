@@ -108,6 +108,8 @@ class VirtualWarehouse(models.Model):
 
     def clear(self):
         """结清"""
+        if self.status != 'transferred':
+            raise ValueError("只有已转实仓库存才能结清")
         self.status = 'cleared'
         self.save(update_fields=['status', 'updated_at'])
 
@@ -148,11 +150,14 @@ class InTransitInventory(models.Model):
         self.save(update_fields=['status', 'actual_arrival_date', 'updated_at'])
 
     def start_unloading(self):
-        """开始卸货"""
+        """确认卸货完成（保留旧方法名以兼容现有调用）。"""
         if self.status != 'arrived':
             raise ValueError("只有已到达状态才能开始卸货")
         self.status = 'unloaded'
         self.save(update_fields=['status', 'updated_at'])
+
+    def finish_unloading(self):
+        self.start_unloading()
 
 
 class QualityPendingInventory(models.Model):
@@ -180,12 +185,43 @@ class QualityPendingInventory(models.Model):
     def __str__(self):
         return f"{self.project.project_no} - {self.product_name}"
 
-    def qualify(self):
+    def qualify(self, result=''):
         """规则4：质检合格后标记"""
         if self.status != 'testing':
             raise ValueError("只有检测中状态才能判定合格")
+        from django.utils import timezone
         self.status = 'qualified'
+        self.result = str(result).strip() or '合格'
+        self.report_date = timezone.now().date()
+        self.save(update_fields=['status', 'result', 'report_date', 'updated_at'])
+
+    def mark_sampled(self, sample_no):
+        if self.status != 'pending':
+            raise ValueError("只有待检库存才能取样")
+        if not sample_no or not str(sample_no).strip():
+            raise ValueError("取样时必须填写样品编号")
+        from django.utils import timezone
+        self.sample_no = str(sample_no).strip()
+        self.submit_date = timezone.now().date()
+        self.status = 'sampled'
+        self.save(update_fields=['sample_no', 'submit_date', 'status', 'updated_at'])
+
+    def start_testing(self):
+        if self.status != 'sampled':
+            raise ValueError("只有已取样库存才能开始检测")
+        self.status = 'testing'
         self.save(update_fields=['status', 'updated_at'])
+
+    def reject_quality(self, result):
+        if self.status != 'testing':
+            raise ValueError("只有检测中库存才能判定不合格")
+        if not result or not str(result).strip():
+            raise ValueError("不合格判定必须填写检测结论")
+        from django.utils import timezone
+        self.status = 'unqualified'
+        self.result = str(result).strip()
+        self.report_date = timezone.now().date()
+        self.save(update_fields=['status', 'result', 'report_date', 'updated_at'])
 
     def transfer_to_physical(self, target_wh=None):
         """
@@ -242,8 +278,11 @@ class PhysicalInventory(models.Model):
     def lock_for_sale(self, qty, customer_name=''):
         """规则5：实物库存可被销售锁定"""
         from decimal import Decimal
-        available_qty = float(self.quantity) - float(self.locked_qty or 0)
-        if float(qty) > available_qty:
+        qty = Decimal(str(qty))
+        if qty <= 0:
+            raise ValueError("锁定数量必须大于0")
+        available_qty = self.quantity - (self.locked_qty or Decimal('0'))
+        if qty > available_qty:
             raise ValueError(f"锁定数量{qty}超过可用库存{available_qty}")
         self.locked_for_sale = True
         self.locked_qty = (self.locked_qty or Decimal('0')) + qty
@@ -252,11 +291,15 @@ class PhysicalInventory(models.Model):
 
     def unlock_for_sale(self, qty=None):
         """解除销售锁定"""
+        from decimal import Decimal
         if qty is None:
             self.locked_for_sale = False
             self.locked_qty = Decimal('0')
             self.locked_customer = ''
         else:
+            qty = Decimal(str(qty))
+            if qty <= 0:
+                raise ValueError("解锁数量必须大于0")
             self.locked_qty = max(Decimal('0'), (self.locked_qty or Decimal('0')) - qty)
             if self.locked_qty == Decimal('0'):
                 self.locked_for_sale = False
@@ -265,7 +308,12 @@ class PhysicalInventory(models.Model):
     def deliver(self, qty=None):
         """出库"""
         from decimal import Decimal
-        out_qty = qty if qty is not None else self.quantity
+        out_qty = Decimal(str(qty)) if qty is not None else self.quantity
+        available_qty = self.quantity - (self.locked_qty or Decimal('0'))
+        if out_qty <= 0:
+            raise ValueError("出库数量必须大于0")
+        if out_qty > available_qty:
+            raise ValueError("出库数量超过未锁定的可用库存")
         self.quantity = max(Decimal('0'), self.quantity - out_qty)
         if self.quantity == Decimal('0'):
             self.status = 'delivered'
@@ -301,6 +349,7 @@ class InventoryAdjustment(models.Model):
               ('approved', '已审批'), ('rejected', '已驳回'), ('executed', '已执行')]
 
     adjustment_no = models.CharField('调整单号', max_length=50, unique=True)
+    target_id = models.PositiveBigIntegerField('目标库存记录ID', null=True, blank=True)
     project = models.ForeignKey(Project, verbose_name='批次', on_delete=models.PROTECT, null=True, blank=True)
     product_name = models.CharField('货品名称', max_length=200)
     inventory_type = models.CharField('库存类型', max_length=20, choices=[
@@ -336,7 +385,6 @@ class InventoryAdjustment(models.Model):
 
     def submit_for_approval(self):
         """规则6：库存调整必须审批"""
-        from core_rules import InventoryRules
         InventoryRules.require_approval_for_adjustment(self)
         self._add_history('submit_for_approval', self.operator, self.reason)
         self.status = 'pending'
@@ -346,6 +394,8 @@ class InventoryAdjustment(models.Model):
         """审批通过"""
         if self.status != 'pending':
             raise ValueError("只有待审批状态才能审批")
+        if approver and approver == self.operator:
+            raise ValueError("库存调整申请人不能审批自己的申请")
         from django.utils import timezone
         self.status = 'approved'
         self.approver = approver
@@ -366,6 +416,28 @@ class InventoryAdjustment(models.Model):
         """执行调整"""
         if self.status != 'approved':
             raise ValueError("必须审批通过后才能执行调整")
+        if not self.target_id:
+            raise ValueError("库存调整缺少目标库存记录")
+        target_models = {
+            'virtual': VirtualWarehouse,
+            'in_transit': InTransitInventory,
+            'quality_pending': QualityPendingInventory,
+            'physical': PhysicalInventory,
+        }
+        model = target_models.get(self.inventory_type)
+        if not model:
+            raise ValueError("不支持的库存类型")
+        target = model.objects.select_for_update().filter(pk=self.target_id).first()
+        if not target:
+            raise ValueError("目标库存记录不存在")
+        if target.project_id != self.project_id or target.product_name != self.product_name:
+            raise ValueError("目标库存与调整单的批次或货品不匹配")
+        if target.quantity != self.before_quantity:
+            raise ValueError("库存数量已变化，请重新创建调整单")
+        if self.after_quantity < 0:
+            raise ValueError("调整后库存不能为负数")
+        target.quantity = self.after_quantity
+        target.save(update_fields=['quantity', 'updated_at'])
         self._add_history('execute', operator)
         self.status = 'executed'
         self.save(update_fields=['status', 'history', 'updated_at'])

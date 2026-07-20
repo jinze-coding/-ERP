@@ -28,6 +28,8 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 const records = ref([])
 const stats = computed(() => ({
   totalReward: records.value.reduce((s,r) => s+Number(r.reward_amount||0), 0).toFixed(2),
@@ -36,8 +38,11 @@ const stats = computed(() => ({
   count: records.value.length,
 }))
 const loadData = async () => {
-  const { data } = await api.get('report/reward-penalty/')
-  records.value = (data.results || data)
+  try {
+    records.value = await fetchAllPages(api, 'report/reward-penalty/', { params: { page_size: 100 } })
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '奖惩结算报表加载失败。'))
+  }
 }
 onMounted(loadData)
 </script>

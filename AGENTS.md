@@ -120,7 +120,7 @@ Stone ERP 是铁矿石进口和大宗贸易进销存系统，以合同和批次�
 
 - 全局默认权限目前为 `IsAuthenticated`。
 - 细粒度 RBAC 使用 `RolePermission`；系统角色管理使用 `IsSystemAdmin`。
-- `RolePermission` 根据请求方法映射到 `view/add/change/delete` 权限，并允许 Django 超级用户、`system_admin` 角色或角色权限 `['*']` 通过。
+- `RolePermission` 根据请求方法映射到 `view/add/change/delete` 权限，并允许 Django 超级用户或有效 `system_admin` 角色全权通过；非 `system_admin` 角色中的历史非法 `*`（单独或混合）必须过滤并迁移清理。
 - 新增或修改 ViewSet 时必须显式确认 `permission_classes`，不能因为同文件第一个 ViewSet 已配置就认为后续类会继承。
 - 数据范围权限（仅本人、仅本部门、仅关联批次）当前没有统一实现。涉及这类需求必须设计 queryset 过滤与对象级校验，并标记“待确认”业务范围。
 - 角色和权限变更必须同步 `docs/权限规则.md` 与角色种子；不能只改前端菜单。

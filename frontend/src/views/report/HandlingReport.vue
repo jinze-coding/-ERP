@@ -10,7 +10,9 @@
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="project_no" label="批次" width="130" />
       <el-table-column prop="site_name" label="作业地点" min-width="180" />
-      <el-table-column prop="task_type" label="作业类型" width="100" />
+      <el-table-column prop="task_type" label="作业类型" width="100">
+        <template #default="{row}">{{ row.task_type === 'loading' ? '装车' : '卸货' }}</template>
+      </el-table-column>
       <el-table-column prop="quantity" label="数量(吨)" width="110" align="right" />
       <el-table-column prop="start_time" label="开始时间" width="160" />
       <el-table-column prop="end_time" label="完成时间" width="160" />
@@ -24,6 +26,8 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 const records = ref([])
 const stats = computed(() => ({
   totalTasks: records.value.length,
@@ -32,8 +36,11 @@ const stats = computed(() => ({
   totalQty: records.value.reduce((s,r) => s+Number(r.quantity||0), 0).toFixed(1),
 }))
 const loadData = async () => {
-  const { data } = await api.get('report/handling/')
-  records.value = (data.results || data)
+  try {
+    records.value = await fetchAllPages(api, 'report/handling/', { params: { page_size: 100 } })
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '装卸作业报表加载失败。'))
+  }
 }
 onMounted(loadData)
 </script>

@@ -1,98 +1,143 @@
 # 矿石大宗贸易 ERP 系统（Stone ERP）
 
-> 文档快照：2026-07-13  
-> 当前阶段：七类导航、批次工作台和核心表单样板已落地；遗留表单全量迁移、MySQL 数据验收和完整业务 E2E 仍在进行。
+> 文档快照：2026-07-20
+> 当前阶段：可运行的业务原型。核心权限、动作接口、审计、主要前后端接口和本机 MySQL 运行切换已完成一轮收口；真实业务确认、对象级数据范围和生产化仍未完成。
 
-Stone ERP 是面向铁矿石进口和大宗贸易业务的进销存、物流、质检、结算与库存管理系统。系统以合同和批次为主线，覆盖单证、收付款、运输调度、到站装卸、过磅、质检、结算、库存、报表和预警。
+Stone ERP 面向铁矿石进口和大宗贸易履约，以交易链、合同和批次为主线，覆盖单证、收付款、铁路与汽车运输、到站装卸、称重、质检、结算、库存、报表、预警和系统管理。
+
+## 当前实现边界
+
+- 系统管理资源已限制为有效 `system_admin` 或 Django 超级用户；角色权限码只能从 Django 权限清单选择，普通角色中的单独或混合 `*` 会被运行时过滤并由数据迁移清理。
+- 合同、批次、付款、运输、装卸、称重、质检、结算和库存的核心状态、金额、重量、业务归属及审计字段已改为只读或通过语义动作接口修改；关键动作使用数据库事务和行锁，进入流程的财务、称重和质检事实禁止通用删除。
+- 所有 `/api/` 写请求由中间件追加操作日志；密码、Token、银行账号、身份证号等敏感字段会脱敏，日志 API 仅管理员只读。
+- 活动中的派车、报表、台账、库存和预警页面已与后端路由对齐；标准列表分页支持受控 `page_size`，上限为 200。
+- 已新增交易链、交易链合同关系、批次合同关系、付款申请合同/付款阶段、铁路计划/送检列车关联和分合同最终结算结构；旧采购/销售合同外键及旧批次尾款模型继续保留，供渐进迁移。
+- 9000 吨、三份合同、三列火车案例目前只通过模拟数据验证结构隔离。D01–D15 全部仍待业务负责人用真实或脱敏合同、资料清单、检验报告和结算样例确认，不得据此启用未确认的自动计算或强制阻断。
 
 ## 技术栈
 
-- 后端：Python、Django 4.2.30、Django REST Framework 3.17.1
-- 认证：SimpleJWT，同时启用 DRF SessionAuthentication
-- 前端：Vue 3、Vue Router 4、Element Plus、Axios、ECharts、Vite 5
-- 默认数据库配置：本机 MySQL 8.4，数据库名 `stone_erp`，驱动 `mysqlclient`
-- 回滚数据库：`backend/db.sqlite3` 及项目外迁移快照；只用于迁移校验和应急回滚
-- 本地地址：前端 `http://127.0.0.1:3001`，后端 `http://127.0.0.1:8000`
+- 后端：Python 3.11、Django 4.2、Django REST Framework、SimpleJWT。
+- 前端：Vue 3、Pinia、Vue Router、Element Plus、Axios 1.18、ECharts 6.1、Vite 8；前端测试使用 Vitest 4。
+- 当前正式数据库：Mac 本机 MySQL 8.4.9，`127.0.0.1:3306/stone_erp`，应用账号 `stone_erp_app`，驱动 `mysqlclient`。
+- 直接回滚源：已停止但保留容器和 volume 的 Docker MySQL；`backend/db.sqlite3` 只作受保护历史迁移源/应急副本，不得覆盖或直接改表。
+- 本地地址：前端 `http://127.0.0.1:3001`，后端 `http://127.0.0.1:8000`。
 
-## 快速启动
+## 本地快速启动
 
-首次启动前，将 `backend/.env.example` 复制为未跟踪的 `backend/.env`，填写本机 MySQL 的 `stone_erp_app` 密码。不要把真实密码提交到仓库。
+需要 Python 3.11、MySQL 8.4，以及 Node.js `^20.19.0` 或 `>=22.12.0`（CI 使用 Node 22）。本地应用账号为 `stone_erp_app`；MySQL 管理员账号只用于建库和授权。
 
-推荐从项目根目录执行：
+macOS / Linux：
+
+```bash
+# macOS（Homebrew）：brew install mysql@8.4 pkg-config
+# Debian/Ubuntu：sudo apt-get install build-essential pkg-config default-libmysqlclient-dev
+cp backend/.env.example backend/.env
+python3 -m venv .venv
+./.venv/bin/python -m pip install --upgrade pip
+./.venv/bin/python -m pip install -r backend/requirements.txt
+(cd frontend && npm ci)
+./start_local_dev.sh
+```
+
+Windows PowerShell：
 
 ```powershell
+Copy-Item .\backend\.env.example .\backend\.env
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
+Push-Location .\frontend; npm ci; Pop-Location
 powershell -ExecutionPolicy Bypass -File .\start_local_dev.ps1
 ```
 
-也可以分别启动：
+启动前必须在 `backend/.env` 填写非空 `SECRET_KEY` 和 `DB_PASSWORD`。脚本从自身位置计算项目目录，可分别运行 `start_backend.*` 与 `start_frontend.*`。前端 Vite 默认把 `/api` 代理到 `http://127.0.0.1:8000`。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\start_backend.ps1
-powershell -ExecutionPolicy Bypass -File .\start_frontend.ps1
+## Docker 回滚环境
+
+2026-07-15 切换后，原 Docker MySQL 容器默认保持停止，原 `stone-erp_mysql-data` volume 只作本次切换的直接回滚源。日常开发不得对该卷执行 `docker compose up`、`docker compose up --build`、`docker compose down` 或任何 migration/写入操作，以免回滚源与切换时快照分叉。
+
+仅在受控回切或健康检查时，按 [数据库迁移计划](./docs/数据库迁移计划.md) 单独启停 `db` 服务：
+
+```bash
+docker compose start db
+docker compose stop -t 60 db
 ```
 
-后端脚本会使用 `backend\.venv\Scripts\python.exe`、执行迁移并启动 Django。前端 Vite 将 `/api` 代理到 `http://127.0.0.1:8000`。更完整的说明见 [本地启动说明.md](./本地启动说明.md)。
+如需 Docker 隔离开发环境，必须使用新的 Compose project/volume 和从备份生成的副本，不得复用回滚卷。当前尚未配置这个隔离副本；严禁执行 `docker compose down -v`。
 
-`docker-compose.yml` 保留为可选部署/开发方案，数据库服务同样使用 MySQL 8.4；Compose 密码必须通过环境变量提供。
+完整环境说明见 [本地启动说明.md](./本地启动说明.md)。不要提交根目录 `.env`、`backend/.env`、密码、Token 或真实业务敏感信息。
+
+## 数据库快照
+
+[`database/`](./database/) 包含可审查的 MySQL 结构和参考数据快照。快照保留 88 张表的完整结构、迁移历史、Django 权限和 11 个预置角色；不包含管理员密码哈希、操作日志 IP、`.env` 或 Token。恢复命令和 SHA-256 见 [数据库快照说明](./database/README.md)。
 
 ## 目录
 
 ```text
 stone_erp/
 ├── backend/
-│   ├── apps/                 # 17 个 Django 本地 app
+│   ├── apps/                 # Django 业务 app
 │   ├── stone_erp/            # settings.py、urls.py、WSGI
-│   ├── core_rules.py         # 被多个模型调用的核心业务规则
-│   ├── db.sqlite3            # 迁移源/应急回滚数据库，不是默认运行库
+│   ├── core_rules.py         # 核心业务校验与计算
+│   ├── db.sqlite3            # 历史迁移源/应急保护副本
 │   └── manage.py
 ├── frontend/
 │   └── src/
-│       ├── api/axios.js      # API 基础地址、JWT 附加与刷新
-│       ├── components/       # 标准表单、上传、状态和流程组件
-│       ├── config/navigation.js # 七类菜单与前端权限配置
-│       ├── stores/session.js # 当前用户、角色和权限缓存
-│       ├── styles/global.css # 工业物流设计令牌与响应式规范
-│       ├── views/            # Vue 页面
-│       ├── App.vue           # 响应式主框架
-│       └── router.js         # 前端路由和分区守卫
-├── docs/                     # 当前项目开发文档
-├── AGENTS.md                 # AI/Codex 工作规则
+│       ├── api/axios.js      # JWT 与 API 客户端
+│       ├── components/       # 共用表单、状态、上传和流程组件
+│       ├── config/navigation.js
+│       ├── stores/session.js
+│       ├── styles/global.css
+│       ├── views/
+│       └── router.js
+├── docs/
+├── database/                # 脱敏 MySQL 结构与参考数据快照
+├── AGENTS.md
 └── README.md
 ```
 
 ## 开发文档
 
-开始开发前至少阅读前三项，再按任务类型补读其余文档：
+1. [AGENTS.md](./AGENTS.md)：AI/Codex 工作、安全和数据规则。
+2. [新对话交接](./docs/新对话交接.md)：当前上下文、验证结果、风险和下一步。
+3. [开发进度](./docs/开发进度.md)：已完成、开发中和遗留项。
+4. [项目总览](./docs/项目总览.md)：系统定位、当前流程和实现边界。
+5. [业务蓝图第一版](./docs/业务蓝图第一版.md)：目标业务设计，不等于当前实现。
+6. [D01–D15 业务确认记录](./docs/D01-D15业务确认记录.md)：全部待业务确认的材料和结论模板。
+7. [功能模块清单](./docs/功能模块清单.md)：活动页面、接口和状态。
+8. [接口规则](./docs/接口规则.md)：认证、分页、资源和动作接口。
+9. [权限规则](./docs/权限规则.md)：RBAC、安全边界和遗留数据范围问题。
+10. [数据库结构说明](./docs/数据库结构说明.md)：模型、迁移和兼容结构。
+11. [数据库迁移计划](./docs/数据库迁移计划.md)：Docker 到本机 MySQL 的执行记录、外部备份和回滚；同时保留 SQLite 历史记录。
+12. [界面重设计](./docs/界面重设计.md)：七类导航、设计系统和遗留表单迁移边界。
+13. [数据库快照](./database/README.md)：公开仓库可安全恢复的 MySQL 结构、参考数据和凭据排除说明。
 
-1. [AGENTS.md](./AGENTS.md)：AI 编程助手必须遵守的规则。
-2. [新对话交接](./docs/新对话交接.md)：当前上下文、风险和启动指令。
-3. [开发进度](./docs/开发进度.md)：已完成、开发中、问题和下一步。
-4. [界面重设计](./docs/界面重设计.md)：七类导航、设计组件、表单规范和逐页迁移状态。
-5. [项目总览](./docs/项目总览.md)：系统定位、角色和业务主线。
-6. [业务蓝图第一版](./docs/业务蓝图第一版.md)：目标业务对象、状态流、结算规则和分期计划。
-7. [功能模块清单](./docs/功能模块清单.md)：页面、接口和数据库表的对应关系。
-8. [数据库结构说明](./docs/数据库结构说明.md)：实际表、关键字段和关系。
-9. [接口规则](./docs/接口规则.md)：认证、接口清单、请求/响应和已知不匹配。
-10. [权限规则](./docs/权限规则.md)：角色、权限矩阵和当前缺口。
-11. [数据库迁移计划](./docs/数据库迁移计划.md)：SQLite 全量迁移到 MySQL 的验收和回滚记录。
-12. [开发指导](./docs/开发指导.md)：系统架构和渐进式开发建议。
+## 开发健康检查
+
+macOS / Linux：
+
+```bash
+DB_ENGINE=django.db.backends.sqlite3 DB_NAME=/tmp/stone_erp_check.sqlite3 \
+  ./.venv/bin/python backend/manage.py check
+DB_ENGINE=django.db.backends.sqlite3 DB_NAME=/tmp/stone_erp_check.sqlite3 \
+  ./.venv/bin/python backend/manage.py makemigrations --check --dry-run
+(cd backend && \
+  DB_ENGINE=django.db.backends.sqlite3 \
+  DB_NAME=/tmp/stone_erp_test.sqlite3 \
+  SECRET_KEY=test-secret DEBUG=False \
+  ../.venv/bin/python manage.py test --verbosity 1)
+(cd frontend && npm run build)
+(cd frontend && npm test)
+(cd frontend && npm audit --audit-level=moderate)
+docker compose config
+```
+
+CI 配置位于 `.github/workflows/ci.yml`：Python 3.11 在临时 SQLite 上运行 Django check、无漂移迁移检查和 129 项后端测试；Node 22 运行 `npm ci`、8 项 Vitest、生产构建及中高等级依赖审计。当前依赖审计为 0 个已知漏洞。SQLite 环境仅用于隔离自动化，不能覆盖 `backend/db.sqlite3`。任何检查通过都不代表 D01–D15 已确认、本机数据库已达到生产标准或 9000 吨业务已完成真实端到端验收。
 
 ## 当前必须注意
 
-- 当前代码存在 `common.Product`、`base_info.Product`、`warehouse.Product` 等重名模型，不得按名称判断它们是同一张表。
-- 前端隐藏菜单不是安全控制；后端必须独立进行认证和授权。
-- 操作人、申请人、审批人、审核人、处理人等当前用户身份必须来自后端 `request.user`，不得信任前端提交的用户名。
-- 新版主入口是 `/workbench`；批次详情入口是 `/project/<id>/workbench`，手机现场入口是 `/field/tasks`。
-- 当前并非 82 个表单都已完成抽屉化和校验改造；精确状态以 `docs/界面重设计.md` 为准。
-- 部分页面请求尚无对应后端 URL，不能仅根据页面存在就认定功能已完成。
-- `ERP系统开发.md` 与 `backend/核心字段字典.md` 是历史资料，其中包含旧端口、旧模型名或过时状态；发生冲突时以当前代码、迁移和本目录 `docs/` 为准。
-
-## 只读健康检查
-
-```powershell
-cd backend
-.\.venv\Scripts\python.exe manage.py check
-.\.venv\Scripts\python.exe manage.py showmigrations --plan
-```
-
-2026-07-13 扫描时，Django 系统检查通过，现有迁移均已应用。该结论是当前工作区快照，不代表所有业务流程均已完成端到端测试。
+- 前端菜单和路由守卫不是安全边界；后端权限与对象范围必须独立校验。
+- 操作人、申请人、审批人、审核人、处理人只信任后端 `request.user`。
+- `common`、`base_info`、`warehouse` 中存在重名但不同表的 Product、Unit、Warehouse，不得机械合并。
+- 核心状态、金额、重量和库存只能经已定义动作接口改变；新增流程也必须遵守这一约束。
+- 当前仍是业务原型：对象级本人/部门/仓库/关联批次范围、审批职责分离、遗留表单、真实业务数据和完整 E2E 仍需完成。本机 MySQL 切换完成不等于生产数据库验收。

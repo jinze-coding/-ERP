@@ -69,6 +69,23 @@ class Contract(models.Model):
         verbose_name_plural = '合同'
         ordering = ['-created_at']
 
+    ACTION_TARGET_STATUS = {
+        'submit': ContractStatus.PENDING,
+        'approve': ContractStatus.APPROVED,
+        'reject': ContractStatus.DRAFT,
+        'activate': ContractStatus.IN_PROGRESS,
+        'complete': ContractStatus.COMPLETED,
+        'cancel': ContractStatus.CANCELLED,
+    }
+    STATUS_ACTIONS = {
+        ContractStatus.DRAFT: ('revise', 'submit', 'cancel'),
+        ContractStatus.PENDING: ('approve', 'reject'),
+        ContractStatus.APPROVED: ('activate',),
+        ContractStatus.IN_PROGRESS: ('complete', 'cancel'),
+        ContractStatus.COMPLETED: (),
+        ContractStatus.CANCELLED: (),
+    }
+
     def __str__(self):
         return f"{self.contract_no} - {self.title}"
 
@@ -81,15 +98,16 @@ class Contract(models.Model):
 
     def can_transition_to(self, new_status):
         """状态流转校验"""
-        rules = {
-            ContractStatus.DRAFT: [ContractStatus.PENDING, ContractStatus.CANCELLED],
-            ContractStatus.PENDING: [ContractStatus.APPROVED, ContractStatus.DRAFT],
-            ContractStatus.APPROVED: [ContractStatus.IN_PROGRESS],
-            ContractStatus.IN_PROGRESS: [ContractStatus.COMPLETED, ContractStatus.CANCELLED],
-            ContractStatus.COMPLETED: [],
-            ContractStatus.CANCELLED: [],
-        }
-        return new_status in rules.get(self.status, [])
+        return any(
+            self.ACTION_TARGET_STATUS.get(action_name) == new_status
+            for action_name in self.allowed_actions()
+        )
+
+    def allowed_actions(self):
+        return list(self.STATUS_ACTIONS.get(self.status, ()))
+
+    def can_perform_action(self, action_name):
+        return action_name in self.STATUS_ACTIONS.get(self.status, ())
 
     def submit_for_approval(self):
         """提交审批：草稿→待审核"""

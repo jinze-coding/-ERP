@@ -14,7 +14,7 @@
       <el-table-column label="操作" width="200" fixed="right">
         <template #default="{row}">
           <el-button size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button v-if="row.status==='draft'" size="small" type="success" @click="activate(row)">启用</el-button>
+          <el-button v-if="row.status!=='active'" size="small" type="success" @click="activate(row)">启用</el-button>
           <el-button v-if="row.status==='active'" size="small" type="danger" @click="disable(row)">禁用</el-button>
         </template>
       </el-table-column>
@@ -54,15 +54,20 @@ const loadData = async () => { const { data } = await api.get('system/approval-f
 const openDialog = () => { editing.value = {}; steps.value = []; dialogVisible.value = true }
 const openEdit = (row) => { editing.value = { ...row }; steps.value = row.steps ? row.steps.map(s=>({...s})) : []; dialogVisible.value = true }
 const submit = async () => {
-  const payload = { ...editing.value, steps: steps.value }
+  const payload = {
+    name: editing.value.name,
+    flow_type: editing.value.flow_type,
+    steps: steps.value,
+    remark: editing.value.remark || '',
+  }
   if (editing.value.id) await api.put(`system/approval-flows/${editing.value.id}/`, payload)
   else await api.post('system/approval-flows/', payload)
   dialogVisible.value = false
   ElMessage.success('保存成功')
   loadData()
 }
-const activate = async (row) => { await api.patch(`system/approval-flows/${row.id}/`, { status:'active' }); ElMessage.success('已启用'); loadData() }
-const disable = async (row) => { await api.patch(`system/approval-flows/${row.id}/`, { status:'disabled' }); ElMessage.success('已禁用'); loadData() }
+const activate = async (row) => { await api.post(`system/approval-flows/${row.id}/activate/`); ElMessage.success('已启用'); loadData() }
+const disable = async (row) => { await api.post(`system/approval-flows/${row.id}/disable/`); ElMessage.success('已禁用'); loadData() }
 onMounted(loadData)
 </script>
 <style scoped>

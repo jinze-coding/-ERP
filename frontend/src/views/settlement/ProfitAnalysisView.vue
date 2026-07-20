@@ -5,7 +5,7 @@
     </div>
 
     <el-alert type="info" :closable="false" style="margin-bottom:16px">
-      利润 = 销售合同金额 - 采购合同金额 - 各项税费 - 附加费 - 扣款 + 奖惩。选批次查看详细测算。
+      展示服务端利润分析报表快照。利润数据由后端业务规则产生，本页不在浏览器内自行推算。
     </el-alert>
 
     <div class="filter-row" style="margin-bottom:16px">
@@ -33,7 +33,6 @@
           <el-descriptions-item label="采购税额">¥{{ result.purchaseTax }}万</el-descriptions-item>
           <el-descriptions-item label="销售附加费">¥{{ result.salesSurcharge }}万</el-descriptions-item>
           <el-descriptions-item label="采购附加费">¥{{ result.purchaseSurcharge }}万</el-descriptions-item>
-          <el-descriptions-item label="采购扣款">¥{{ result.purchaseDeduction }}万</el-descriptions-item>
           <el-descriptions-item label="奖励金额">¥{{ result.rewards }}万</el-descriptions-item>
           <el-descriptions-item label="惩罚金额">¥{{ result.penalties }}万</el-descriptions-item>
           <el-descriptions-item label="净利润率">
@@ -50,68 +49,51 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 
 const projects = ref([])
 const selectedProject = ref('')
 const result = ref(null)
 
 const loadProjects = async () => {
-  const { data } = await api.get('project/projects/')
-  projects.value = data.results || data
+  try {
+    projects.value = await fetchAllPages(api, 'project/projects/')
+  } catch (error) {
+    projects.value = []
+    ElMessage.error(apiErrorMessage(error, '批次数据加载失败。'))
+  }
 }
 
 const calc = async (projectId) => {
   if (!projectId) { result.value = null; return }
-  const [proj, sales, purchases, rp, salesSettlements, purchaseSettlements] = await Promise.all([
-    api.get(`project/projects/${projectId}/`).catch(() => ({ data: null })),
-    api.get('contract/contracts/').catch(() => ({ data: { results: [] } })),
-    api.get('contract/contracts/').catch(() => ({ data: { results: [] } })),
-    api.get('settlement/reward-penalty/').catch(() => ({ data: { results: [] } })),
-    api.get('settlement/sales/').catch(() => ({ data: { results: [] } })),
-    api.get('settlement/purchase/').catch(() => ({ data: { results: [] } })),
-  ])
-
-  const allContracts = (sales.data.results || sales.data)
-  const projContracts = allContracts.filter(c => String(c.project) === String(projectId))
-  const salesContracts = projContracts.filter(c => c.contract_type === 'sales')
-  const purchaseContracts = projContracts.filter(c => c.contract_type === 'purchase')
-
-  const salesAmount = salesContracts.reduce((s, c) => s + Number(c.total_amount || 0), 0) / 10000
-  const purchaseAmount = purchaseContracts.reduce((s, c) => s + Number(c.total_amount || 0), 0) / 10000
-
-  const sSettlements = (salesSettlements.data.results || salesSettlements.data).filter(s => String(s.project) === String(projectId))
-  const pSettlements = (purchaseSettlements.data.results || purchaseSettlements.data).filter(s => String(s.project) === String(projectId))
-  const salesTax = sSettlements.reduce((s, r) => s + Number(r.tax_amount || 0), 0) / 10000
-  const purchaseTax = pSettlements.reduce((s, r) => s + Number(r.tax_amount || 0), 0) / 10000
-  const salesSurcharge = sSettlements.reduce((s, r) => s + Number(r.surcharge || 0), 0) / 10000
-  const purchaseSurcharge = pSettlements.reduce((s, r) => s + Number(r.surcharge || 0), 0) / 10000
-  const purchaseDeduction = pSettlements.reduce((s, r) => s + Number(r.deduction_amount || 0), 0) / 10000
-
-  const rpList = (rp.data.results || rp.data).filter(r => String(r.project) === String(projectId))
-  const rewards = rpList.filter(r => r.settlement_type === 'reward').reduce((s, r) => s + Number(r.amount || 0), 0) / 10000
-  const penalties = rpList.filter(r => r.settlement_type === 'penalty' || r.settlement_type === 'compensation').reduce((s, r) => s + Number(r.amount || 0), 0) / 10000
-  const rewardPenaltyAmount = rewards - penalties
-
-  const totalCost = purchaseAmount + purchaseTax + purchaseSurcharge + purchaseDeduction
-  const totalIncome = salesAmount + rewardPenaltyAmount
-  const profit = totalIncome - totalCost
-  const profitRate = salesAmount ? (profit / salesAmount * 100).toFixed(2) : '0'
-
-  result.value = {
-    salesAmount: salesAmount.toFixed(2),
-    purchaseAmount: purchaseAmount.toFixed(2),
-    taxAmount: (salesTax + purchaseTax).toFixed(2),
-    surchargeAmount: (salesSurcharge + purchaseSurcharge).toFixed(2),
-    rewardPenaltyAmount: rewardPenaltyAmount.toFixed(2),
-    profit: profit.toFixed(2),
-    profitRate,
-    salesTax: salesTax.toFixed(2),
-    purchaseTax: purchaseTax.toFixed(2),
-    salesSurcharge: salesSurcharge.toFixed(2),
-    purchaseSurcharge: purchaseSurcharge.toFixed(2),
-    purchaseDeduction: purchaseDeduction.toFixed(2),
-    rewards: rewards.toFixed(2),
-    penalties: penalties.toFixed(2),
+  try {
+    const rows = await fetchAllPages(api, 'report/profit-analysis/', { params: { project: projectId } })
+    if (!rows.length) {
+      result.value = null
+      ElMessage.warning('该批次尚未生成利润分析报表。')
+      return
+    }
+    const row = rows[0]
+    const toWan = (value) => (Number(value || 0) / 10000).toFixed(2)
+    result.value = {
+      salesAmount: toWan(row.sales_amount),
+      purchaseAmount: toWan(row.purchase_amount),
+      taxAmount: toWan(Number(row.sales_tax || 0) + Number(row.purchase_tax || 0)),
+      surchargeAmount: toWan(Number(row.sales_extra || 0) + Number(row.purchase_extra || 0)),
+      rewardPenaltyAmount: toWan(Number(row.reward || 0) - Number(row.penalty || 0)),
+      profit: toWan(row.profit),
+      profitRate: Number(row.profit_rate || 0).toFixed(2),
+      salesTax: toWan(row.sales_tax),
+      purchaseTax: toWan(row.purchase_tax),
+      salesSurcharge: toWan(row.sales_extra),
+      purchaseSurcharge: toWan(row.purchase_extra),
+      rewards: toWan(row.reward),
+      penalties: toWan(row.penalty),
+    }
+  } catch (error) {
+    result.value = null
+    ElMessage.error(apiErrorMessage(error, '利润分析加载失败。'))
   }
 }
 

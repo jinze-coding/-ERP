@@ -7,7 +7,7 @@
       </el-select>
     </div>
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
-      <el-table-column prop="project.project_no" label="批次" width="130" />
+      <el-table-column prop="project_no" label="批次" width="130" />
       <el-table-column prop="product_name" label="货品名称" min-width="150" />
       <el-table-column prop="quantity" label="数量(吨)" width="100" align="right">
         <template #default="{row}"><b>{{ row.quantity }}</b></template>
@@ -20,8 +20,12 @@
       </el-table-column>
       <el-table-column prop="depart_date" label="发车日期" width="110" />
       <el-table-column prop="eta_date" label="预计到达" width="110" />
-      <el-table-column label="操作" width="140" fixed="right">
-        <template #default="{row}"><el-button size="small" @click="openEdit(row)">编辑</el-button></template>
+      <el-table-column label="操作" width="200" fixed="right">
+        <template #default="{row}">
+          <el-button v-if="row.status==='in_transit'" size="small" type="primary" @click="runAction(row, 'arrive')">确认到达</el-button>
+          <el-button v-if="row.status==='arrived'" size="small" type="success" @click="runAction(row, 'finish-unloading')">确认卸货</el-button>
+          <el-button size="small" @click="openEdit(row)">编辑</el-button>
+        </template>
       </el-table-column>
     </el-table>
     <el-dialog v-model="dialogVisible" :title="editing.id?'编辑':'新增在途'" width="520px">
@@ -32,7 +36,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="货品名称"><el-input v-model="editing.product_name" /></el-form-item>
-        <el-form-item label="数量(吨)"><el-input-number v-model="editing.quantity" :min="0" :precision="3" style="width:100%" /></el-form-item>
+        <el-form-item label="数量(吨)"><el-input-number v-model="editing.quantity" :disabled="Boolean(editing.id)" :min="0" :precision="3" style="width:100%" /></el-form-item>
         <el-form-item label="车牌号"><el-input v-model="editing.vehicle_plate" /></el-form-item>
         <el-form-item label="发货地"><el-input v-model="editing.origin" /></el-form-item>
         <el-form-item label="目的地"><el-input v-model="editing.destination" /></el-form-item>
@@ -60,15 +64,23 @@ const loadData = async () => {
   records.value = list
 }
 const loadProjects = async () => { const { data } = await api.get('project/projects/'); projects.value = data.results || data }
-const openDialog = () => { editing.value = { status:'in_transit' }; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, project: row.project?.id }; dialogVisible.value = true }
+const openDialog = () => { editing.value = {}; dialogVisible.value = true }
+const openEdit = (row) => { editing.value = { ...row, project: row.project }; dialogVisible.value = true }
 const submit = async () => {
   const id = editing.value.id
   const method = id ? 'put' : 'post'
   const url = id ? `warehouse/in-transit/${id}/` : 'warehouse/in-transit/'
-  await api[method](url, editing.value)
+  const payload = { ...editing.value }
+  ;['status', 'actual_arrival_date', 'project_no', 'created_at', 'updated_at'].forEach((key) => delete payload[key])
+  if (id) delete payload.quantity
+  await api[method](url, payload)
   dialogVisible.value = false
   ElMessage.success('保存成功')
+  loadData()
+}
+const runAction = async (row, actionName) => {
+  await api.post(`warehouse/in-transit/${row.id}/${actionName}/`, {})
+  ElMessage.success('库存状态已更新')
   loadData()
 }
 onMounted(() => { loadData(); loadProjects() })

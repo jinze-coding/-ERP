@@ -14,8 +14,8 @@
 
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="receive_no" label="收款单号" width="150" />
-      <el-table-column prop="project.project_no" label="批次" width="130" />
-      <el-table-column prop="partner.name" label="付款方" min-width="150" />
+      <el-table-column prop="project_no" label="批次" width="130" />
+      <el-table-column prop="partner_name" label="付款方" min-width="150" />
       <el-table-column prop="amount" label="收款金额" width="130" align="right">
         <template #default="{ row }"><b style="color:#67C23A">¥{{ Number(row.amount).toLocaleString() }}</b></template>
       </el-table-column>
@@ -25,17 +25,10 @@
       </el-table-column>
       <el-table-column prop="voucher_no" label="凭证号" width="120" />
       <el-table-column prop="receiver_account" label="收款账户" min-width="150" show-overflow-tooltip />
-      <el-table-column label="操作" width="160" fixed="right">
-        <template #default="{ row }">
-          <el-button size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button size="small" type="danger" @click="delRecord(row.id)">删除</el-button>
-        </template>
-      </el-table-column>
     </el-table>
 
-    <el-dialog v-model="dialogVisible" :title="editing.id?'编辑收款记录':'登记收款'" width="560px">
+    <el-dialog v-model="dialogVisible" title="登记收款" width="560px">
       <el-form :model="editing" label-width="100px">
-        <el-form-item label="收款单号"><el-input v-model="editing.receive_no" /></el-form-item>
         <el-form-item label="付款方">
           <el-select v-model="editing.partner" value-key="id" style="width:100%" filterable>
             <el-option v-for="p in partners" :key="p.id" :label="p.name" :value="p.id" />
@@ -69,7 +62,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import api from '@/api/axios'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 
 const records = ref([]), partners = ref([]), projects = ref([])
 const dialogVisible = ref(false), editing = ref({})
@@ -79,7 +72,7 @@ const methodMap = { bank:'银行转账', cash:'现金', note:'票据', other:'�
 const loadData = async () => {
   const { data } = await api.get('payment/receivables/')
   let list = (data.results || data)
-  if (filterProject.value) list = list.filter(r => r.project?.id === filterProject.value)
+  if (filterProject.value) list = list.filter(r => Number(r.project) === Number(filterProject.value))
   if (keyword.value) list = list.filter(r => (r.receive_no||'').includes(keyword.value) || (r.voucher_no||'').includes(keyword.value))
   records.value = list
 }
@@ -92,18 +85,12 @@ const loadProjects = async () => {
   projects.value = data.results || data
 }
 const openDialog = () => { editing.value = {}; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, partner: row.partner?.id, project: row.project?.id }; dialogVisible.value = true }
 const submit = async () => {
-  const id = editing.value.id
-  const method = id ? 'put' : 'post'
-  const url = id ? `payment/receivables/${id}/` : 'payment/receivables/'
-  await api[method](url, editing.value)
+  await api.post('payment/receivables/register/', editing.value)
   dialogVisible.value = false
-  ElMessage.success('保存成功')
+  ElMessage.success('收款登记成功')
   loadData()
 }
-const delRecord = (id) => ElMessageBox.confirm('确认删除？','提示',{type:'warning'})
-  .then(() => api.delete(`payment/receivables/${id}/`).then(() => { ElMessage.success('已删除'); loadData() }))
 
 onMounted(() => { loadData(); loadPartners(); loadProjects() })
 </script>

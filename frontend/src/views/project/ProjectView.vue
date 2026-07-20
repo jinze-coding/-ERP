@@ -13,7 +13,7 @@
       </el-table-column>
       <el-table-column prop="status" label="状态" width="100">
         <template #default="{ row }">
-          <el-tag :type="statusTag[row.status]">{{ statusMap[row.status] }}</el-tag>
+          <el-tag :type="projectStatusType(row.status)">{{ projectStatusLabel(row.status) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="start_date" label="开始日期" width="120" />
@@ -59,12 +59,12 @@
 import { ref, onMounted } from 'vue'
 import api from '@/api/axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { projectStatusLabel, projectStatusOptions, projectStatusType } from '@/config/project'
 
 const projects = ref([]), contracts = ref([])
 const dialogVisible = ref(false)
 const editing = ref({})
-const statusMap = { draft:'草稿', confirmed:'已确认', in_progress:'执行中', completed:'已完成', cancelled:'已取消' }
-const statusTag = { draft:'info', confirmed:'', in_progress:'primary', completed:'success', cancelled:'danger' }
+const statusMap = Object.fromEntries(projectStatusOptions.map((item) => [item.value, item.label]))
 
 const loadProjects = async () => {
   const { data } = await api.get('project/projects/')

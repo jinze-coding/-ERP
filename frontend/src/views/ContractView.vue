@@ -1,224 +1,257 @@
 <template>
-  <div class="page-container">
-    <div class="page-header">
-      <h2>合同管理</h2>
+  <div class="contract-center">
+    <PageHeader
+      eyebrow="CONTRACT CENTER"
+      title="合同中心"
+      description="统一查看采购、销售与加工合同，合同状态由后端动作推进，履约事实从合同工作台继续下钻。"
+    >
+      <el-button v-if="canAddContract" type="primary" @click="router.push('/contract/new')">
+        新建合同
+      </el-button>
+    </PageHeader>
+
+    <section class="metric-grid contract-metrics" aria-label="合同状态统计">
+      <button class="metric-button" type="button" @click="selectStatus('')">
+        <MetricCard label="全部合同" :value="summary.total" :hint="typeSummary" />
+      </button>
+      <button class="metric-button" type="button" @click="selectStatus('draft')">
+        <MetricCard label="草稿" :value="summary.by_status.draft" hint="尚未提交审核" tone="primary" />
+      </button>
+      <button class="metric-button" type="button" @click="selectStatus('pending')">
+        <MetricCard label="待审核" :value="summary.by_status.pending" hint="等待审批处理" tone="warning" />
+      </button>
+      <button class="metric-button" type="button" @click="selectStatus('approved')">
+        <MetricCard label="审核通过" :value="summary.by_status.approved" hint="尚未开始履约" tone="success" />
+      </button>
+      <button class="metric-button" type="button" @click="selectStatus('in_progress')">
+        <MetricCard label="执行中" :value="summary.by_status.in_progress" hint="正在履约" tone="warning" />
+      </button>
+      <button class="metric-button" type="button" @click="selectStatus('ended')">
+        <MetricCard label="已结束" :value="endedCount" :hint="`完成 ${summary.by_status.completed} · 作废 ${summary.by_status.cancelled}`" tone="success" />
+      </button>
+    </section>
+
+    <section class="erp-panel filter-panel">
+      <el-input
+        v-model="filters.search"
+        clearable
+        placeholder="合同号、标题、货品或交易方"
+        @keyup.enter="applyFilters(true)"
+      />
+      <el-select v-model="filters.contractType" clearable placeholder="全部合同类型">
+        <el-option v-for="item in contractTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+      </el-select>
+      <el-select v-model="filters.status" clearable placeholder="全部合同状态">
+        <el-option v-for="item in contractStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
+        <el-option label="已结束（完成/作废）" value="ended" />
+      </el-select>
+      <el-date-picker
+        v-model="filters.signDates"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        start-placeholder="签约开始"
+        end-placeholder="签约结束"
+        range-separator="至"
+      />
+      <el-date-picker
+        v-model="filters.endDates"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        start-placeholder="履约截止开始"
+        end-placeholder="履约截止结束"
+        range-separator="至"
+      />
+      <div class="filter-actions">
+        <el-button type="primary" @click="applyFilters(true)">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
+      </div>
+    </section>
+
+    <div v-if="errorMessage" class="error-panel page-error" role="alert">
+      <span>{{ errorMessage }}</span>
+      <el-button size="small" type="danger" plain @click="loadData">重试</el-button>
     </div>
 
-    <!-- 概览指标 -->
-    <el-row :gutter="16" class="stat-row">
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-label">采购合同</div>
-          <div class="stat-value">{{ stats.purchase.total }}</div>
-          <div class="stat-sub">待审批 <span class="num">{{ stats.purchase.pending }}</span></div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-label">销售合同</div>
-          <div class="stat-value">{{ stats.sales.total }}</div>
-          <div class="stat-sub">待审批 <span class="num">{{ stats.sales.pending }}</span></div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-label">执行中</div>
-          <div class="stat-value">{{ stats.inProgress }}</div>
-          <div class="stat-sub">采购+销售</div>
-        </el-card>
-      </el-col>
-      <el-col :span="6">
-        <el-card shadow="hover" class="stat-card">
-          <div class="stat-label">本月新增</div>
-          <div class="stat-value">{{ stats.thisMonth }}</div>
-          <div class="stat-sub">合同总数</div>
-        </el-card>
-      </el-col>
-    </el-row>
+    <section class="erp-panel table-panel" v-loading="loading">
+      <el-table :data="rows" row-key="id" stripe empty-text="当前筛选下暂无合同">
+        <el-table-column label="合同号 / 标题" fixed="left" min-width="240">
+          <template #default="{ row }">
+            <button class="contract-link" type="button" @click="openContract(row)">
+              <strong>{{ row.contract_no }}</strong>
+              <span>{{ row.title }}</span>
+            </button>
+          </template>
+        </el-table-column>
+        <el-table-column label="类型" width="96">
+          <template #default="{ row }">{{ row.contract_type_label || contractTypeLabels[row.contract_type] }}</template>
+        </el-table-column>
+        <el-table-column label="卖方 → 买方" min-width="240" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ row.supplier_name || '-' }} <span class="direction">→</span> {{ row.customer_name || '-' }}
+          </template>
+        </el-table-column>
+        <el-table-column label="标的 / 数量" min-width="180">
+          <template #default="{ row }">
+            <div class="stack-cell"><span>{{ row.goods_name || '未填写标的' }}</span><small>{{ formatQuantity(row.contract_qty) }}</small></div>
+          </template>
+        </el-table-column>
+        <el-table-column label="合同金额" width="145" align="right">
+          <template #default="{ row }"><strong class="money">¥ {{ formatMoney(row.total_amount) }}</strong></template>
+        </el-table-column>
+        <el-table-column label="履约期限" min-width="190">
+          <template #default="{ row }">{{ row.start_date || '待确认' }} 至 {{ row.end_date || '待确认' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }"><StatusTag :value="row.status" :label="row.status_label || contractStatusLabels[row.status]" /></template>
+        </el-table-column>
+        <el-table-column label="关联履约" width="150">
+          <template #default="{ row }">
+            <div class="stack-cell"><span>{{ row.trade_chain_count }} 条交易链</span><small>{{ row.project_count }} 个批次</small></div>
+          </template>
+        </el-table-column>
+        <el-table-column label="资金节点" width="150">
+          <template #default="{ row }">
+            <div class="stack-cell"><span>{{ row.payment_stage_count }} 个付款阶段</span><small>{{ row.open_payment_request_count }} 个未关闭申请</small></div>
+          </template>
+        </el-table-column>
+        <el-table-column label="下一动作" width="110">
+          <template #default="{ row }">{{ nextContractActionLabel(row.allowed_actions, canChangeContract) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="105" fixed="right">
+          <template #default="{ row }"><el-button link type="primary" @click="openContract(row)">查看详情</el-button></template>
+        </el-table-column>
+      </el-table>
 
-    <!-- tabs: 采购 / 销售 / 补充协议 -->
-    <el-tabs v-model="activeTab" class="contract-tabs" @tab-change="loadTab">
-      <el-tab-pane label="采购合同" name="purchase">
-        <div class="tab-toolbar">
-          <el-button type="primary" size="small" @click="router.push('/contract/new?type=purchase')">+ 新建采购合同</el-button>
-          <el-button size="small" @click="router.push('/contract/kanban')">合同执行看板</el-button>
-        </div>
-        <el-table :data="purchaseContracts" stripe border style="margin-top:10px" row-key="id" :loading="loading">
-          <el-table-column prop="contract_no" label="合同号" width="150" sortable />
-          <el-table-column prop="title" label="合同标题" min-width="180" show-overflow-tooltip />
-          <el-table-column prop="supplier_name" label="供应商" width="140" show-overflow-tooltip />
-          <el-table-column prop="total_amount" label="合同金额" width="130" align="right">
-            <template #default="{row}"><b style="color:#E6A23C">¥{{ Number(row.total_amount||0).toLocaleString() }}</b></template>
-          </el-table-column>
-          <el-table-column prop="sign_date" label="签约日期" width="110" />
-          <el-table-column prop="approval_status" label="审批状态" width="100">
-            <template #default="{row}"><el-tag size="small" :type="approvalTag[row.approval_status]">{{ approvalMap[row.approval_status]||row.approval_status }}</el-tag></template>
-          </el-table-column>
-          <el-table-column prop="status" label="执行状态" width="110">
-            <template #default="{row}"><el-tag size="small" :type="statusTag[row.status]">{{ statusMap[row.status]||row.status }}</el-tag></template>
-          </el-table-column>
-          <el-table-column label="操作" width="120" fixed="right">
-            <template #default="{row}">
-              <el-button size="small" @click="router.push(`/contract/${row.id}/edit`)">详情</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        <el-pagination v-if="purchaseTotal > pageSize" style="margin-top:12px;justify-content:center"
-          v-model:page-size="pageSize" :total="purchaseTotal" v-model:current-page="purchasePage"
-          layout="prev,pager,next" @current-change="loadPurchase" />
-      </el-tab-pane>
-
-      <el-tab-pane label="销售合同" name="sales">
-        <div class="tab-toolbar">
-          <el-button type="primary" size="small" @click="router.push('/contract/new?type=sales')">+ 新建销售合同</el-button>
-          <el-button size="small" @click="router.push('/contract/kanban')">合同执行看板</el-button>
-        </div>
-        <el-table :data="salesContracts" stripe border style="margin-top:10px" row-key="id" :loading="loading">
-          <el-table-column prop="contract_no" label="合同号" width="150" sortable />
-          <el-table-column prop="title" label="合同标题" min-width="180" show-overflow-tooltip />
-          <el-table-column prop="customer_name" label="客户" width="140" show-overflow-tooltip />
-          <el-table-column prop="total_amount" label="合同金额" width="130" align="right">
-            <template #default="{row}"><b style="color:#E6A23C">¥{{ Number(row.total_amount||0).toLocaleString() }}</b></template>
-          </el-table-column>
-          <el-table-column prop="sign_date" label="签约日期" width="110" />
-          <el-table-column prop="approval_status" label="审批状态" width="100">
-            <template #default="{row}"><el-tag size="small" :type="approvalTag[row.approval_status]">{{ approvalMap[row.approval_status]||row.approval_status }}</el-tag></template>
-          </el-table-column>
-          <el-table-column prop="status" label="执行状态" width="110">
-            <template #default="{row}"><el-tag size="small" :type="statusTag[row.status]">{{ statusMap[row.status]||row.status }}</el-tag></template>
-          </el-table-column>
-          <el-table-column label="操作" width="120" fixed="right">
-            <template #default="{row}">
-              <el-button size="small" @click="router.push(`/contract/${row.id}/edit`)">详情</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-        <el-pagination v-if="salesTotal > pageSize" style="margin-top:12px;justify-content:center"
-          v-model:page-size="pageSize" :total="salesTotal" v-model:current-page="salesPage"
-          layout="prev,pager,next" @current-change="loadSales" />
-      </el-tab-pane>
-
-      <el-tab-pane label="补充协议" name="supplementary">
-        <div class="tab-toolbar">
-          <el-button type="primary" size="small" @click="router.push('/contract/supplementary')">+ 新建补充协议</el-button>
-        </div>
-        <el-table :data="agreements" stripe border style="margin-top:10px" row-key="id" :loading="loading">
-          <el-table-column prop="agreement_no" label="协议编号" width="160" />
-          <el-table-column prop="title" label="协议标题" min-width="180" show-overflow-tooltip />
-          <el-table-column prop="contract.contract_no" label="关联合同" width="150">
-            <template #default="{row}">{{ row.contract?.contract_no||'-' }}</template>
-          </el-table-column>
-          <el-table-column prop="sign_date" label="签订日期" width="110" />
-          <el-table-column prop="status" label="状态" width="100">
-            <template #default="{row}"><el-tag size="small" :type="statusTag[row.status]">{{ statusMap[row.status]||row.status }}</el-tag></template>
-          </el-table-column>
-          <el-table-column label="操作" width="120" fixed="right">
-            <template #default="{row}">
-              <el-button size="small" @click="router.push(`/contract/supplementary?id=${row.id}`)">详情</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-tab-pane>
-    </el-tabs>
+      <footer class="pagination-bar">
+        <span>共 {{ total }} 份合同</span>
+        <el-pagination
+          :current-page="filters.page"
+          :page-size="filters.pageSize"
+          :page-sizes="[20, 50, 100]"
+          :total="total"
+          layout="sizes, prev, pager, next, jumper"
+          @current-change="changePage"
+          @size-change="changePageSize"
+        />
+      </footer>
+    </section>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import api from '@/api/axios'
-import { ElMessage } from 'element-plus'
+import MetricCard from '@/components/MetricCard.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import StatusTag from '@/components/StatusTag.vue'
+import {
+  buildContractQuery,
+  contractStatusLabels,
+  contractStatusOptions,
+  contractTypeLabels,
+  contractTypeOptions,
+  nextContractActionLabel,
+  readContractQuery,
+} from '@/config/contract'
+import { useSessionStore } from '@/stores/session'
+import { apiErrorMessage } from '@/utils/api'
 
+const route = useRoute()
 const router = useRouter()
+const session = useSessionStore()
+const filters = reactive(readContractQuery(route.query))
+const rows = ref([])
+const total = ref(0)
 const loading = ref(false)
-const activeTab = ref('purchase')
-const pageSize = ref(10)
+const errorMessage = ref('')
+const summary = reactive({
+  total: 0,
+  by_status: { draft: 0, pending: 0, approved: 0, in_progress: 0, completed: 0, cancelled: 0 },
+  by_type: { purchase: 0, sales: 0, processing: 0 },
+})
 
-// Purchase
-const purchaseContracts = ref([])
-const purchaseTotal = ref(0)
-const purchasePage = ref(1)
+const canAddContract = computed(() => session.hasPerm('contract.add_contract'))
+const canChangeContract = computed(() => session.hasPerm('contract.change_contract'))
+const endedCount = computed(() => summary.by_status.completed + summary.by_status.cancelled)
+const typeSummary = computed(() => `采购 ${summary.by_type.purchase} · 销售 ${summary.by_type.sales} · 加工 ${summary.by_type.processing}`)
 
-// Sales
-const salesContracts = ref([])
-const salesTotal = ref(0)
-const salesPage = ref(1)
+const hydrateFromRoute = () => Object.assign(filters, readContractQuery(route.query))
+const routeQuerySignature = computed(() => JSON.stringify(route.query))
 
-// Supplementary
-const agreements = ref([])
-
-// Stats
-const stats = ref({ purchase:{total:0,pending:0}, sales:{total:0,pending:0}, inProgress:0, thisMonth:0 })
-
-const statusMap = { draft:'草稿', pending:'待审核', approved:'审核通过', in_progress:'执行中', completed:'已完成', cancelled:'已取消' }
-const statusTag = { draft:'info', pending:'warning', approved:'success', in_progress:'primary', completed:'success', cancelled:'danger' }
-const approvalMap = { pending:'待审批', approved:'已审批', rejected:'已驳回' }
-const approvalTag = { pending:'warning', approved:'success', rejected:'danger' }
-
-const loadStats = async () => {
+const loadData = async () => {
+  loading.value = true
+  errorMessage.value = ''
   try {
-    const [p, s, pp, sp] = await Promise.all([
-      api.get('contract/contracts/?contract_type=purchase&page_size=1'),
-      api.get('contract/contracts/?contract_type=sales&page_size=1'),
-      api.get('contract/contracts/?contract_type=purchase&status=pending&page_size=1'),
-      api.get('contract/contracts/?contract_type=sales&status=pending&page_size=1'),
+    const listParams = buildContractQuery(filters)
+    const summaryParams = buildContractQuery(filters, { includeStatus: false, includePagination: false })
+    const [listResponse, summaryResponse] = await Promise.all([
+      api.get('/contract/contracts/', { params: listParams }),
+      api.get('/contract/contracts/summary/', { params: summaryParams }),
     ])
-    const pData = p.data
-    const sData = s.data
-    stats.value = {
-      purchase: { total: pData.count || 0, pending: pp.data.count || 0 },
-      sales: { total: sData.count || 0, pending: sp.data.count || 0 },
-      inProgress: 0,
-      thisMonth: (pData.count || 0) + (sData.count || 0),
-    }
-  } catch(e) { /* ignore */ }
+    rows.value = listResponse.data.results || []
+    total.value = listResponse.data.count || 0
+    Object.assign(summary, summaryResponse.data)
+  } catch (error) {
+    rows.value = []
+    total.value = 0
+    errorMessage.value = apiErrorMessage(error, '合同台账加载失败，请重试。')
+  } finally {
+    loading.value = false
+  }
 }
 
-const loadPurchase = async () => {
-  loading.value = true
-  try {
-    const { data } = await api.get(`contract/contracts/?contract_type=purchase&page=${purchasePage.value}&page_size=${pageSize.value}`)
-    purchaseContracts.value = data.results || data
-    purchaseTotal.value = data.count || 0
-  } finally { loading.value = false }
-}
+watch(routeQuerySignature, async () => {
+  hydrateFromRoute()
+  await loadData()
+}, { immediate: true })
 
-const loadSales = async () => {
-  loading.value = true
-  try {
-    const { data } = await api.get(`contract/contracts/?contract_type=sales&page=${salesPage.value}&page_size=${pageSize.value}`)
-    salesContracts.value = data.results || data
-    salesTotal.value = data.count || 0
-  } finally { loading.value = false }
+const applyFilters = async (resetPage = false) => {
+  if (resetPage) filters.page = 1
+  const query = buildContractQuery(filters)
+  if (JSON.stringify(query) === JSON.stringify(route.query)) await loadData()
+  else await router.push({ path: '/contract', query })
 }
-
-const loadAgreements = async () => {
-  loading.value = true
-  try {
-    const { data } = await api.get('contract/agreements/?page_size=200')
-    agreements.value = data.results || data
-  } finally { loading.value = false }
+const resetFilters = () => {
+  Object.assign(filters, readContractQuery({}))
+  applyFilters(true)
 }
-
-const loadTab = (tab) => {
-  if (tab === 'purchase') loadPurchase()
-  else if (tab === 'sales') loadSales()
-  else if (tab === 'supplementary') loadAgreements()
+const selectStatus = (value) => {
+  filters.status = value
+  applyFilters(true)
 }
-
-onMounted(() => { loadStats(); loadPurchase() })
+const changePage = (value) => {
+  filters.page = value
+  applyFilters(false)
+}
+const changePageSize = (value) => {
+  filters.pageSize = value
+  applyFilters(true)
+}
+const openContract = (row) => router.push(`/contract/${row.id}`)
+const formatMoney = (value) => Number(value || 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const formatQuantity = (value) => value == null ? '数量待确认' : `${Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 3 })} 吨`
 </script>
 
 <style scoped>
-.page-container { padding: 16px; }
-.page-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px }
-.page-header h2 { margin:0 }
-.stat-row { margin-bottom: 16px; }
-.stat-card { text-align:center; padding: 8px 0; }
-.stat-label { font-size:13px; color:#909399; margin-bottom:6px }
-.stat-value { font-size:28px; font-weight:bold; color:#303133 }
-.stat-sub { font-size:12px; color:#909399; margin-top:4px }
-.stat-sub .num { color:#E6A23C; font-weight:bold }
-.contract-tabs { background:#fff; padding:12px; border-radius:4px }
-.tab-toolbar { display:flex; gap:10px; align-items:center }
+.contract-center { width: 100%; max-width: none; }
+.contract-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); margin-bottom: 18px; }
+.metric-button { min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.metric-button :deep(.metric-card) { height: 100%; transition: border-color .18s ease, box-shadow .18s ease; }
+.metric-button:hover :deep(.metric-card), .metric-button:focus-visible :deep(.metric-card) { border-color: var(--erp-primary); box-shadow: 0 9px 26px rgba(47,100,214,.12); outline: none; }
+.filter-panel { display: grid; grid-template-columns: minmax(220px, 1.35fr) 150px 160px minmax(250px, 1fr) minmax(250px, 1fr) auto; gap: 10px; align-items: center; box-shadow: none !important; }
+.filter-panel :deep(.el-date-editor), .filter-panel :deep(.el-select) { width: 100%; }
+.filter-actions { display: flex; gap: 8px; }
+.page-error { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; }
+.table-panel { margin-top: 14px; padding: 0; overflow: hidden; }
+.contract-link { display: grid; width: 100%; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.contract-link strong { color: var(--erp-primary-dark); font-size: 14px; }
+.contract-link span { margin-top: 4px; overflow: hidden; color: var(--erp-text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.direction { margin: 0 6px; color: var(--erp-orange); font-weight: 800; }
+.stack-cell { display: grid; gap: 3px; }
+.stack-cell small { color: var(--erp-text-muted); }
+.money { color: var(--erp-orange); }
+.pagination-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; border-top: 1px solid var(--erp-border); color: var(--erp-text-muted); font-size: 13px; }
+@media (max-width: 1500px) { .contract-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } .filter-panel { grid-template-columns: minmax(220px, 1fr) 150px 160px minmax(250px, 1fr); } }
+@media (max-width: 1100px) { .filter-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 </style>

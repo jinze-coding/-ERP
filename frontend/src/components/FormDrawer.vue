@@ -13,7 +13,7 @@
         <el-button @click="close">取消</el-button>
         <el-button v-if="showDraft" :disabled="loading" @click="$emit('save-draft')">保存草稿</el-button>
         <el-button v-if="showContinue" :disabled="loading" @click="$emit('save-continue')">保存并继续</el-button>
-        <el-button type="primary" :loading="loading" @click="$emit('submit')">{{ submitText }}</el-button>
+        <el-button type="primary" :loading="loading" :disabled="submitDisabled" @click="$emit('submit')">{{ submitText }}</el-button>
       </div>
     </template>
   </el-drawer>
@@ -32,6 +32,7 @@ const props = defineProps({
   submitText: { type: String, default: '提交' },
   showDraft: { type: Boolean, default: true },
   showContinue: Boolean,
+  submitDisabled: Boolean,
 })
 const emit = defineEmits(['update:modelValue', 'cancel', 'save-draft', 'save-continue', 'submit'])
 const drawerSize = computed(() => window.matchMedia('(max-width: 767px)').matches ? '100%' : props.size)

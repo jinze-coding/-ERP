@@ -1,7 +1,8 @@
 <template>
   <el-upload
     drag
-    multiple
+    :multiple="multiple"
+    :limit="multiple ? undefined : 1"
     :show-file-list="false"
     :http-request="upload"
     :disabled="uploading"
@@ -24,8 +25,11 @@ import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import api from '@/api/axios'
 
-const props = defineProps({ modelValue: { type: Array, default: () => [] } })
-const emit = defineEmits(['update:modelValue', 'uploaded'])
+const props = defineProps({
+  modelValue: { type: Array, default: () => [] },
+  multiple: { type: Boolean, default: true },
+})
+const emit = defineEmits(['update:modelValue', 'uploaded', 'removed'])
 const uploading = ref(false)
 
 const upload = async ({ file }) => {
@@ -34,7 +38,7 @@ const upload = async ({ file }) => {
   uploading.value = true
   try {
     const { data } = await api.post('/files/', form, { headers: { 'Content-Type': 'multipart/form-data' } })
-    emit('update:modelValue', [...props.modelValue, data])
+    emit('update:modelValue', props.multiple ? [...props.modelValue, data] : [data])
     emit('uploaded', data)
     ElMessage.success('文件上传成功')
   } catch (error) {
@@ -43,7 +47,11 @@ const upload = async ({ file }) => {
     uploading.value = false
   }
 }
-const remove = (index) => emit('update:modelValue', props.modelValue.filter((_, i) => i !== index))
+const remove = (index) => {
+  const removed = props.modelValue[index]
+  emit('update:modelValue', props.modelValue.filter((_, i) => i !== index))
+  emit('removed', removed)
+}
 const formatSize = (bytes = 0) => bytes > 1024 * 1024
   ? `${(bytes / 1024 / 1024).toFixed(1)} MB`
   : `${Math.max(1, Math.round(bytes / 1024))} KB`

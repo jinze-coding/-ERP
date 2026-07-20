@@ -30,7 +30,7 @@
         <template #default="{row}"><el-tag :type="levelTag[row.alert_level]" size="small">{{ levelMap[row.alert_level] }}</el-tag></template>
       </el-table-column>
       <el-table-column prop="title" label="预警标题" min-width="250" />
-      <el-table-column prop="project.project_no" label="批次" width="130" />
+      <el-table-column prop="project_no" label="批次" width="130" />
       <el-table-column prop="status" label="状态" width="100">
         <template #default="{row}"><el-tag :type="statusTag[row.status]" size="small">{{ statusMap[row.status] }}</el-tag></template>
       </el-table-column>
@@ -60,6 +60,7 @@
 import { ref, computed, onMounted } from 'vue'
 import api from '@/api/axios'
 import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 const records = ref([]), projects = ref([])
 const dialogVisible = ref(false), editing = ref({})
 const filterType = ref(''), filterLevel = ref(''), filterStatus = ref(''), dateRange = ref([])
@@ -74,20 +75,39 @@ const stats = computed(() => ({
   resolved: records.value.filter(r => r.status === 'resolved').length,
 }))
 const loadData = async () => {
-  const { data } = await api.get('alert/alerts/')
-  let list = (data.results || data)
-  if (filterType.value) list = list.filter(r => r.alert_type === filterType.value)
-  if (filterLevel.value) list = list.filter(r => r.alert_level === filterLevel.value)
-  if (filterStatus.value) list = list.filter(r => r.status === filterStatus.value)
-  records.value = list
+  try {
+    records.value = await fetchAllPages(api, 'alert/alerts/', {
+      params: {
+        alert_type: filterType.value || undefined,
+        alert_level: filterLevel.value || undefined,
+        status: filterStatus.value || undefined,
+        start_date: dateRange.value?.[0] || undefined,
+        end_date: dateRange.value?.[1] || undefined,
+      },
+    })
+  } catch (error) {
+    records.value = []
+    ElMessage.error(apiErrorMessage(error, '预警列表加载失败。'))
+  }
 }
-const loadProjects = async () => { const { data } = await api.get('project/projects/'); projects.value = data.results || data }
+const loadProjects = async () => {
+  try {
+    projects.value = await fetchAllPages(api, 'project/projects/')
+  } catch (error) {
+    projects.value = []
+    ElMessage.error(apiErrorMessage(error, '批次数据加载失败。'))
+  }
+}
 const openCreate = () => { editing.value = {}; dialogVisible.value = true }
 const submit = async () => {
-  await api.post('alert/alerts/', editing.value)
-  dialogVisible.value = false
-  ElMessage.success('预警已创建')
-  loadData()
+  try {
+    await api.post('alert/alerts/', editing.value)
+    dialogVisible.value = false
+    ElMessage.success('预警已创建')
+    await loadData()
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '预警创建失败。'))
+  }
 }
 onMounted(() => { loadData(); loadProjects() })
 </script>

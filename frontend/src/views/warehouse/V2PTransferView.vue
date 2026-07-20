@@ -6,20 +6,18 @@
     </el-alert>
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="transfer_no" label="转移单号" width="160" />
-      <el-table-column prop="virtual.project.project_no" label="批次" width="130" />
-      <el-table-column prop="virtual.product_name" label="货品名称" min-width="150" />
+      <el-table-column prop="project_no" label="批次" width="130" />
+      <el-table-column prop="product_name" label="货品名称" min-width="150" />
       <el-table-column prop="transfer_quantity" label="转移数量(吨)" width="130" align="right">
         <template #default="{row}"><b>{{ row.transfer_quantity }}</b></template>
       </el-table-column>
-      <el-table-column prop="virtual.quantity" label="原虚拟仓剩余" width="130" align="right" />
+      <el-table-column prop="remaining_virtual_quantity" label="虚拟仓剩余" width="130" align="right" />
+      <el-table-column prop="warehouse_name" label="目标仓库" width="130" />
       <el-table-column prop="transfer_date" label="转移日期" width="110" />
       <el-table-column prop="operator" label="操作人" width="100" />
       <el-table-column prop="remark" label="备注" min-width="150" show-overflow-tooltip />
-      <el-table-column label="操作" width="120" fixed="right">
-        <template #default="{row}"><el-button size="small" @click="openEdit(row)">编辑</el-button></template>
-      </el-table-column>
     </el-table>
-    <FormDrawer v-model="dialogVisible" :title="editing.id?'编辑':'虚拟仓转实仓'" size="560px" :dirty="dialogVisible" :show-draft="false" submit-text="保存并转移" @submit="submit">
+    <FormDrawer v-model="dialogVisible" title="虚拟仓转实仓" size="560px" :dirty="dialogVisible" :show-draft="false" submit-text="保存并转移" @submit="submit">
       <el-form :model="editing" label-width="100px">
         <el-form-item label="虚拟仓">
           <el-select v-model="editing.virtual" value-key="id" style="width:100%" filterable @change="onVirtualChange">
@@ -29,11 +27,11 @@
         <el-form-item label="货品名称"><el-input v-model="editing.product_name" readonly style="background:#f5f7fa" /></el-form-item>
         <el-form-item label="转移数量(吨)"><el-input-number v-model="editing.transfer_quantity" :min="0" :max="maxTransfer" :precision="3" style="width:100%" /></el-form-item>
         <el-form-item label="实仓仓库">
-          <el-select v-model="editing.physical" value-key="id" style="width:100%">
+          <el-select v-model="editing.target_warehouse" value-key="id" style="width:100%">
             <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="转移日期"><el-date-picker v-model="editing.transfer_date" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item>
+        <el-form-item label="转移日期"><el-input model-value="由服务端记录当前日期" disabled /></el-form-item>
         <el-form-item label="操作人"><el-input model-value="由当前登录用户自动记录" disabled /></el-form-item>
         <el-form-item label="备注"><el-input v-model="editing.remark" type="textarea" /></el-form-item>
       </el-form>
@@ -49,39 +47,20 @@ const records = ref([]), virtualStocks = ref([]), warehouses = ref([])
 const dialogVisible = ref(false), editing = ref({})
 const maxTransfer = ref(9999)
 const loadData = async () => { const { data } = await api.get('warehouse/v2p/'); records.value = (data.results || data) }
-const loadVirtualStocks = async () => { const { data } = await api.get('warehouse/virtual/'); virtualStocks.value = (data.results || data).filter(v => v.status === 'stored') }
-const loadWarehouses = async () => { const { data } = await api.get('base/warehouses/'); warehouses.value = data.results || data }
+const loadVirtualStocks = async () => { const { data } = await api.get('warehouse/virtual/'); virtualStocks.value = (data.results || data).filter(v => v.status === 'transferable') }
+const loadWarehouses = async () => { const { data } = await api.get('warehouse/warehouses/'); warehouses.value = data.results || data }
 const onVirtualChange = (virtualId) => {
   const v = virtualStocks.value.find(x => x.id === virtualId)
   if (v) { editing.value.product_name = v.product_name; maxTransfer.value = Number(v.quantity) }
 }
 const openDialog = () => { editing.value = {}; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, virtual: row.virtual?.id, physical: row.physical?.id }; dialogVisible.value = true }
 const submit = async () => {
-  const id = editing.value.id
-  if (!id) {
-    // Create transfer record AND create physical inventory record
-    const virtual = virtualStocks.value.find(v => v.id === editing.value.virtual)
-    const physicalPayload = {
-      project: virtual?.project?.id,
-      warehouse: editing.value.physical,
-      product_name: virtual?.product_name,
-      quantity: editing.value.transfer_quantity,
-      status: 'stored',
-      storage_date: editing.value.transfer_date || new Date().toISOString().slice(0,10),
-    }
-    const { data: phys } = await api.post('warehouse/physical/', physicalPayload)
-    const transferPayload = { ...editing.value, physical: phys.id }
-    delete transferPayload.operator
-    const url = 'warehouse/v2p/'
-    await api.post(url, transferPayload)
-    // Update virtual stock quantity
-    await api.patch(`warehouse/virtual/${editing.value.virtual}/`, { status: 'transferred' })
-  } else {
-    const payload = { ...editing.value }
-    delete payload.operator
-    await api.put(`warehouse/v2p/${id}/`, payload)
-  }
+  await api.post('warehouse/v2p/', {
+    virtual: editing.value.virtual,
+    target_warehouse: editing.value.target_warehouse,
+    transfer_quantity: editing.value.transfer_quantity,
+    remark: editing.value.remark || '',
+  })
   dialogVisible.value = false
   ElMessage.success('保存成功')
   loadData()

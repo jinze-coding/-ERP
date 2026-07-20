@@ -7,7 +7,7 @@
         <el-descriptions-item label="预警编号">{{ alert.alert_no }}</el-descriptions-item>
         <el-descriptions-item label="预警类型">{{ typeMap[alert.alert_type] || alert.alert_type }}</el-descriptions-item>
         <el-descriptions-item label="预警级别"><el-tag :type="levelTag[alert.alert_level]">{{ levelMap[alert.alert_level] }}</el-tag></el-descriptions-item>
-        <el-descriptions-item label="关联批次">{{ alert.project?.project_no || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="关联批次">{{ alert.project_no || '-' }}</el-descriptions-item>
         <el-descriptions-item label="预警标题" :span="2">{{ alert.title }}</el-descriptions-item>
         <el-descriptions-item label="预警内容" :span="2">{{ alert.content || '(无)' }}</el-descriptions-item>
       </el-descriptions>
@@ -50,6 +50,7 @@ import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@/api/axios'
 import { ElMessage } from 'element-plus'
+import { apiErrorMessage } from '@/utils/api'
 const route = useRoute()
 const router = useRouter()
 const alert = ref({})
@@ -59,8 +60,12 @@ const typeMap = { quality:'质量预警', delivery:'交货预警', payment:'付�
 const levelMap = { info:'提示', warning:'警告', error:'严重', critical:'紧急' }
 const levelTag = { info:'info', warning:'warning', error:'danger', critical:'danger' }
 const load = async () => {
-  const { data } = await api.get(`alert/alerts/${route.params.id}/`)
-  alert.value = data
+  try {
+    const { data } = await api.get(`alert/alerts/${route.params.id}/`)
+    alert.value = data
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '预警详情加载失败。'))
+  }
 }
 const submit = async () => {
   if (!form.value.handle_content.trim()) { ElMessage.warning('请填写处理说明'); return }
@@ -69,6 +74,8 @@ const submit = async () => {
     await api.post(`alert/alerts/${route.params.id}/handle/`, form.value)
     ElMessage.success('处理已提交')
     router.push('/alert/list')
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '预警处理提交失败。'))
   } finally {
     loading.value = false
   }

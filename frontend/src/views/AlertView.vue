@@ -35,38 +35,38 @@
     <el-tabs v-model="activeTab" class="alert-tabs" @tab-change="loadTab">
       <el-tab-pane label="全部预警" name="all">
         <div class="tab-toolbar">
-          <el-select v-model="filterLevel" placeholder="预警级别" clearable size="small" style="width:120px" @change="loadAll">
+          <el-select v-model="filterLevel" placeholder="预警级别" clearable size="small" style="width:120px" @change="() => loadAll(1)">
             <el-option label="紧急" value="critical" />
             <el-option label="一般" value="warning" />
             <el-option label="提示" value="info" />
           </el-select>
-          <el-select v-model="filterStatus" placeholder="处理状态" clearable size="small" style="width:120px" @change="loadAll">
+          <el-select v-model="filterStatus" placeholder="处理状态" clearable size="small" style="width:120px" @change="() => loadAll(1)">
             <el-option label="待处理" value="pending" />
             <el-option label="处理中" value="handling" />
             <el-option label="已处理" value="resolved" />
           </el-select>
-          <el-input v-model="keyword" placeholder="预警内容/批次号" size="small" style="width:200px" clearable @change="loadAll" />
+          <el-input v-model="keyword" placeholder="预警内容/批次号" size="small" style="width:200px" clearable @change="() => loadAll(1)" />
         </div>
         <el-table :data="allRecords" stripe border style="margin-top:10px" row-key="id" :loading="loading">
           <el-table-column prop="alert_no" label="预警编号" width="160" />
           <el-table-column prop="alert_type" label="预警类型" width="120">
             <template #default="{row}"><el-tag size="small">{{ alertTypeMap[row.alert_type]||row.alert_type }}</el-tag></template>
           </el-table-column>
-          <el-table-column prop="level" label="级别" width="80">
+          <el-table-column prop="alert_level" label="级别" width="80">
             <template #default="{row}">
-              <el-tag size="small" :type="levelTag[row.level]">{{ levelMap[row.level] }}</el-tag>
+              <el-tag size="small" :type="levelTag[row.alert_level]">{{ levelMap[row.alert_level] }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column prop="title" label="预警标题" min-width="180" show-overflow-tooltip />
-          <el-table-column prop="project.project_no" label="批次" width="130" />
+          <el-table-column prop="project_no" label="批次" width="130" />
           <el-table-column prop="status" label="状态" width="90">
             <template #default="{row}"><el-tag size="small">{{ statusMap[row.status]||row.status }}</el-tag></template>
           </el-table-column>
           <el-table-column prop="created_at" label="发生时间" width="160" />
           <el-table-column label="操作" width="160" fixed="right">
             <template #default="{row}">
-              <el-button size="small" @click="router.push(`/alert/detail?id=${row.id}`)">详情</el-button>
-              <el-button v-if="row.status==='pending'" size="small" type="warning" @click="router.push(`/alert/handle?id=${row.id}`)">处理</el-button>
+              <el-button size="small" @click="router.push(`/alert/detail/${row.id}`)">详情</el-button>
+              <el-button v-if="row.status==='pending'" size="small" type="warning" @click="router.push(`/alert/handle/${row.id}`)">处理</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -81,16 +81,16 @@
         </div>
         <el-table :data="pendingRecords" stripe border style="margin-top:10px" row-key="id" :loading="loading">
           <el-table-column prop="alert_no" label="预警编号" width="160" />
-          <el-table-column prop="level" label="级别" width="80">
-            <template #default="{row}"><el-tag size="small" :type="levelTag[row.level]">{{ levelMap[row.level] }}</el-tag></template>
+          <el-table-column prop="alert_level" label="级别" width="80">
+            <template #default="{row}"><el-tag size="small" :type="levelTag[row.alert_level]">{{ levelMap[row.alert_level] }}</el-tag></template>
           </el-table-column>
           <el-table-column prop="title" label="预警标题" min-width="180" show-overflow-tooltip />
-          <el-table-column prop="project.project_no" label="批次" width="130" />
+          <el-table-column prop="project_no" label="批次" width="130" />
           <el-table-column prop="created_at" label="发生时间" width="160" />
           <el-table-column label="操作" width="160" fixed="right">
             <template #default="{row}">
-              <el-button size="small" @click="router.push(`/alert/detail?id=${row.id}`)">详情</el-button>
-              <el-button size="small" type="warning" @click="router.push(`/alert/handle?id=${row.id}`)">处理</el-button>
+              <el-button size="small" @click="router.push(`/alert/detail/${row.id}`)">详情</el-button>
+              <el-button size="small" type="warning" @click="router.push(`/alert/handle/${row.id}`)">处理</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -101,12 +101,12 @@
           <el-button size="small" @click="loadRecords">刷新</el-button>
         </div>
         <el-table :data="handleRecords" stripe border style="margin-top:10px" row-key="id" :loading="loading">
-          <el-table-column prop="alert.alert_no" label="预警编号" width="160" />
-          <el-table-column prop="alert.title" label="预警标题" min-width="180" show-overflow-tooltip />
-          <el-table-column prop="handle_action" label="处理动作" width="120" />
-          <el-table-column prop="handler_name" label="处理人" width="100" />
-          <el-table-column prop="handle_at" label="处理时间" width="160" />
-          <el-table-column prop="result" label="处理结果" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="alert_no" label="预警编号" width="160" />
+          <el-table-column prop="alert_title" label="预警标题" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="handle_type" label="处理动作" width="120" />
+          <el-table-column prop="handler" label="处理人" width="100" />
+          <el-table-column prop="created_at" label="处理时间" width="160" />
+          <el-table-column prop="handle_content" label="处理结果" min-width="150" show-overflow-tooltip />
         </el-table>
       </el-tab-pane>
     </el-tabs>
@@ -117,6 +117,8 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 
 const router = useRouter()
 const loading = ref(false)
@@ -133,62 +135,60 @@ const allRecords = ref([])
 const pendingRecords = ref([])
 const handleRecords = ref([])
 
-const levelMap = { critical:'紧急', warning:'一般', info:'提示' }
-const levelTag = { critical:'danger', warning:'warning', info:'info' }
-const statusMap = { pending:'待处理', handling:'处理中', resolved:'已处理' }
+const levelMap = { critical:'紧急', error:'严重', warning:'一般', info:'提示' }
+const levelTag = { critical:'danger', error:'danger', warning:'warning', info:'info' }
+const statusMap = { pending:'待处理', handling:'处理中', resolved:'已处理', dismissed:'已驳回', closed:'已关闭' }
 const alertTypeMap = {
-  quality_alert: '质检预警',
-  delivery_delay: '交货延迟',
-  payment_overdue: '付款逾期',
-  document_missing: '单证缺失',
-  weighing_diff: '称重差异',
-  transport_exception: '运输异常',
-  contract_expiring: '合同到期',
+  quality: '质检预警',
+  delivery: '交货预警',
+  payment: '付款预警',
+  weighing: '称重预警',
+  transport: '运输预警',
+  contract: '合同预警',
+  inventory: '库存预警',
+  safety: '安全预警',
 }
 
 const loadStats = async () => {
   try {
-    const { data } = await api.get('alert/alerts/?page_size=1')
-    const all = data.results || data
-    stats.value.total = data.count || 0
-    // Approximate from first page - better would be aggregation
-    stats.value.critical = Math.floor((data.count||0) * 0.1)
-    stats.value.warning = Math.floor((data.count||0) * 0.4)
-    stats.value.resolved = Math.floor((data.count||0) * 0.5)
-  } catch(e) { /* ignore */ }
+    const { data } = await api.get('alert/alerts/stats/')
+    stats.value = data
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '预警统计加载失败。'))
+  }
 }
 
 const loadAll = async (p = 1) => {
   loading.value = true
   page.value = p
   try {
-    let url = `alert/alerts/?page=${p}&page_size=${pageSize.value}`
-    if (filterLevel.value) url += `&level=${filterLevel.value}`
-    if (filterStatus.value) url += `&status=${filterStatus.value}`
-    const { data } = await api.get(url)
-    let list = data.results || data
-    if (keyword.value) {
-      const kw = keyword.value.toLowerCase()
-      list = list.filter(r => (r.alert_no||'').toLowerCase().includes(kw) || (r.title||'').toLowerCase().includes(kw) || (r.project?.project_no||'').toLowerCase().includes(kw))
-    }
-    allRecords.value = list
-    total.value = data.count || list.length
+    const params = { page: p, page_size: pageSize.value }
+    if (filterLevel.value) params.alert_level = filterLevel.value
+    if (filterStatus.value) params.status = filterStatus.value
+    if (keyword.value) params.search = keyword.value
+    const { data } = await api.get('alert/alerts/', { params })
+    allRecords.value = data.results || data
+    total.value = data.count || allRecords.value.length
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '预警列表加载失败。'))
   } finally { loading.value = false }
 }
 
 const loadPending = async () => {
   loading.value = true
   try {
-    const { data } = await api.get('alert/alerts/?status=pending&page_size=200')
-    pendingRecords.value = data.results || data
+    pendingRecords.value = await fetchAllPages(api, 'alert/alerts/', { params: { status: 'pending', page_size: 100 } })
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '待处理预警加载失败。'))
   } finally { loading.value = false }
 }
 
 const loadRecords = async () => {
   loading.value = true
   try {
-    const { data } = await api.get('alert/handle-records/?page_size=200')
-    handleRecords.value = data.results || data
+    handleRecords.value = await fetchAllPages(api, 'alert/handle-records/', { params: { page_size: 100 } })
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '预警处理记录加载失败。'))
   } finally { loading.value = false }
 }
 

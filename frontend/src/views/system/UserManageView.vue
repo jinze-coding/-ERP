@@ -32,6 +32,14 @@
     <el-dialog v-model="dialogVisible" :title="editing.id?'编辑用户':'新增用户'" width="600px">
       <el-form :model="editing" label-width="90px">
         <el-form-item label="用户名"><el-input v-model="editing.username" /></el-form-item>
+        <el-form-item :label="editing.id ? '重置密码' : '初始密码'" :required="!editing.id">
+          <el-input
+            v-model="editing.password"
+            type="password"
+            show-password
+            :placeholder="editing.id ? '不修改请留空' : '请设置初始密码'"
+          />
+        </el-form-item>
         <el-form-item label="邮箱"><el-input v-model="editing.email" /></el-form-item>
         <el-form-item label="手机"><el-input v-model="editing.profile_fields.phone" /></el-form-item>
         <el-form-item label="部门"><el-input v-model="editing.profile_fields.department" /></el-form-item>
@@ -57,7 +65,7 @@ const allRoles = ref([])
 const keyword = ref('')
 const filterActive = ref('')
 const dialogVisible = ref(false)
-const editing = ref({ profile_fields: {}, role_ids: [] })
+const editing = ref({ password: '', profile_fields: {}, role_ids: [] })
 
 const loadData = async () => {
   const { data } = await api.get('system/users/')
@@ -73,13 +81,14 @@ const loadRoles = async () => {
 }
 
 const openDialog = () => {
-  editing.value = { profile_fields: {}, role_ids: [] }
+  editing.value = { username: '', password: '', email: '', is_active: true, profile_fields: {}, role_ids: [] }
   dialogVisible.value = true
 }
 
 const openEdit = (row) => {
   editing.value = {
     ...row,
+    password: '',
     profile_fields: {
       phone: row.profile?.phone || '',
       department: row.profile?.department || '',
@@ -92,10 +101,16 @@ const openEdit = (row) => {
 
 const submit = async () => {
   const id = editing.value.id
+  if (!id && !editing.value.password) {
+    ElMessage.warning('请设置初始密码')
+    return
+  }
+  const payload = { ...editing.value }
+  if (!payload.password) delete payload.password
   if (id) {
-    await api.put(`system/users/${id}/`, editing.value)
+    await api.put(`system/users/${id}/`, payload)
   } else {
-    await api.post('system/users/', editing.value)
+    await api.post('system/users/', payload)
   }
   dialogVisible.value = false
   ElMessage.success('保存成功')

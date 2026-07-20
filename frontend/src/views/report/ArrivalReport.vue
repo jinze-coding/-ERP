@@ -12,7 +12,7 @@
       <el-col :span="4"><div class="stat-card success"><div class="stat-num">{{ stats.arrived }}</div><div class="stat-label">已到达</div></div></el-col>
     </el-row>
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
-      <el-table-column prop="project.project_no" label="批次" width="130" />
+      <el-table-column prop="project_no" label="批次" width="130" />
       <el-table-column prop="vehicle_plate" label="车牌号" width="110" />
       <el-table-column prop="product_name" label="货品" min-width="150" />
       <el-table-column prop="quantity" label="数量(吨)" width="100" align="right">
@@ -30,6 +30,8 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 const records = ref([]), filterStatus = ref('')
 const statusMap = { loading:'装货中', in_transit:'运输中', arrived:'已到达', unloaded:'已卸货' }
 const statusTag = { loading:'warning', in_transit:'primary', arrived:'success', unloaded:'info' }
@@ -39,10 +41,13 @@ const stats = computed(() => ({
   arrived: records.value.filter(r=>r.status==='arrived'||r.status==='unloaded').length,
 }))
 const loadData = async () => {
-  const { data } = await api.get('warehouse/in-transit/')
-  let list = (data.results || data)
-  if (filterStatus.value) list = list.filter(r => r.status === filterStatus.value)
-  records.value = list
+  try {
+    const params = { page_size: 100 }
+    if (filterStatus.value) params.status = filterStatus.value
+    records.value = await fetchAllPages(api, 'warehouse/in-transit/', { params })
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '到站到货报表加载失败。'))
+  }
 }
 onMounted(loadData)
 </script>

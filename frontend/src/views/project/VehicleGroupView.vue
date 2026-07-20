@@ -1,7 +1,7 @@
 <template>
   <div class="page-container">
     <div class="page-header">
-      <h2>三列车分组</h2>
+      <h2>车辆称重分组</h2>
       <el-select v-model="filterProject" placeholder="选择批次" clearable size="small" style="width:200px" @change="loadGroups">
         <el-option v-for="p in projects" :key="p.id" :label="`${p.project_no} - ${p.project_name}`" :value="p.id" />
       </el-select>

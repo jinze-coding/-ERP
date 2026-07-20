@@ -53,25 +53,29 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 
 const allProjects = ref([])
 const allTrips = ref([])
 
 const summary = computed(() => {
   const map = {}
+  const projectMap = new Map(allProjects.value.map((project) => [project.id, project]))
   allTrips.value.forEach(t => {
-    const pid = t.project?.id
+    const pid = t.project
     if (!pid) return
+    const project = projectMap.get(pid)
     if (!map[pid]) {
-      map[pid] = { project_id: pid, project_no: t.project.project_no, project_name: t.project.project_name, status: t.project.status,
+      map[pid] = { project_id: pid, project_no: t.project_no || project?.project_no || '', project_name: project?.project_name || '', status: project?.status || '',
         tare_count: 0, gross_count: 0, completed_trips: 0, nets: [], total_net: 0 }
     }
     if (t.net_weight) {
       map[pid].nets.push(Number(t.net_weight))
       map[pid].completed_trips++
     }
-    if (t.tare_record?.weight) map[pid].tare_count++
-    if (t.gross_record?.weight) map[pid].gross_count++
+    if (t.tare_record) map[pid].tare_count++
+    if (t.gross_record) map[pid].gross_count++
   })
   return Object.values(map).map(p => {
     const nets = p.nets
@@ -99,12 +103,16 @@ const stats = computed(() => {
 })
 
 const loadAll = async () => {
-  const [projRes, tripRes] = await Promise.all([
-    api.get('project/projects/').catch(() => ({ data: { results: [] } })),
-    api.get('weighing/trips/').catch(() => ({ data: { results: [] } })),
-  ])
-  allProjects.value = projRes.data.results || projRes.data
-  allTrips.value = tripRes.data.results || tripRes.data
+  try {
+    ;[allProjects.value, allTrips.value] = await Promise.all([
+      fetchAllPages(api, 'project/projects/'),
+      fetchAllPages(api, 'weighing/trips/'),
+    ])
+  } catch (error) {
+    allProjects.value = []
+    allTrips.value = []
+    ElMessage.error(apiErrorMessage(error, '批次重量汇总加载失败。'))
+  }
 }
 
 onMounted(loadAll)

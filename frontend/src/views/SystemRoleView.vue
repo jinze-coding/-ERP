@@ -14,16 +14,13 @@
           <el-table-column prop="name" label="角色名称" width="160" />
           <el-table-column prop="code" label="角色代码" width="160" />
           <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
-          <el-table-column prop="user_count" label="用户数" width="90" align="center">
-            <template #default="{row}"><el-tag size="small" type="info">{{ row.user_count || 0 }}</el-tag></template>
-          </el-table-column>
           <el-table-column label="权限数" width="90" align="center">
-            <template #default="{row}"><el-tag size="small">{{ row.permission_count || 0 }}</el-tag></template>
+            <template #default="{row}"><el-tag size="small">{{ (row.permissions || []).length }}</el-tag></template>
           </el-table-column>
           <el-table-column label="操作" width="200" fixed="right">
             <template #default="{row}">
               <el-button size="small" @click="openRoleDialog(row)">编辑</el-button>
-              <el-button size="small" type="primary" @click="router.push(`/system/permission-config?role=${row.id}`)">权限配置</el-button>
+              <el-button size="small" type="primary" @click="router.push(`/system/permission?role=${row.id}`)">权限配置</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -53,20 +50,21 @@
       <!-- 操作日志 -->
       <el-tab-pane label="操作日志" name="logs">
         <div class="tab-toolbar">
-          <el-select v-model="logFilter" placeholder="操作类型" clearable size="small" style="width:150px" @change="loadLogs">
-            <el-option label="用户管理" value="user" />
-            <el-option label="角色管理" value="role" />
-            <el-option label="权限变更" value="permission" />
+          <el-select v-model="logFilter" placeholder="操作类型" clearable size="small" style="width:150px" @change="() => loadLogs(1)">
+            <el-option label="新增" value="POST" />
+            <el-option label="修改" value="PUT" />
+            <el-option label="局部修改" value="PATCH" />
+            <el-option label="删除" value="DELETE" />
           </el-select>
-          <el-input v-model="logKeyword" placeholder="操作人/内容" size="small" style="width:180px" clearable @change="loadLogs" />
+          <el-input v-model="logKeyword" placeholder="操作人/请求路径" size="small" style="width:180px" clearable @change="() => loadLogs(1)" />
         </div>
         <el-table :data="logs" stripe border style="margin-top:10px" row-key="id" :loading="loading">
-          <el-table-column prop="operator" label="操作人" width="120" />
-          <el-table-column prop="action" label="操作类型" width="120">
-            <template #default="{row}"><el-tag size="small">{{ row.action }}</el-tag></template>
+          <el-table-column prop="username" label="操作人" width="120" />
+          <el-table-column prop="method" label="操作类型" width="100">
+            <template #default="{row}"><el-tag size="small">{{ row.method }}</el-tag></template>
           </el-table-column>
-          <el-table-column prop="target" label="操作对象" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="detail" label="详情" min-width="200" show-overflow-tooltip />
+          <el-table-column prop="path" label="请求路径" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="response_status" label="响应状态" width="100" />
           <el-table-column prop="ip_address" label="IP地址" width="130" />
           <el-table-column prop="created_at" label="时间" width="160" />
         </el-table>
@@ -92,10 +90,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/api/axios'
 import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 
 const router = useRouter()
 const loading = ref(false)
@@ -111,23 +110,22 @@ const pageSize = ref(10)
 const roleDialogVisible = ref(false)
 const editingRole = ref({ name:'', code:'', description:'' })
 
-const permissionGroups = {
-  '合同模块': ['view_contract','add_contract','change_contract','delete_contract'],
-  '批次模块': ['view_project','add_project','change_project','delete_project'],
-  '单证模块': ['view_certificate','add_certificate','change_certificate','delete_certificate'],
-  '物流模块': ['view_transport','add_transport','change_transport'],
-  '称重模块': ['view_weighing','add_weighing','change_weighing'],
-  '质检模块': ['view_quality','add_quality','change_quality'],
-  '结算模块': ['view_settlement','add_settlement','change_settlement'],
-  '付款模块': ['view_payment','add_payment','change_payment'],
-  '仓库模块': ['view_warehouse','add_warehouse','change_warehouse'],
-}
+const permissionGroups = computed(() => {
+  const role = roles.value.find(item => item.id === selectedRole.value)
+  return (role?.permissions || []).reduce((groups, permission) => {
+    const module = permission.includes('.') ? permission.split('.')[0] : '全局'
+    if (!groups[module]) groups[module] = []
+    groups[module].push(permission)
+    return groups
+  }, {})
+})
 
 const loadRoles = async () => {
   loading.value = true
   try {
-    const { data } = await api.get('system/roles/')
-    roles.value = data.results || data
+    roles.value = await fetchAllPages(api, 'system/roles/', { params: { page_size: 100 } })
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '角色列表加载失败。'))
   } finally { loading.value = false }
 }
 
@@ -135,16 +133,14 @@ const loadLogs = async (p = 1) => {
   loading.value = true
   logPage.value = p
   try {
-    let url = `system/operation-logs/?page=${p}&page_size=${pageSize.value}`
-    if (logFilter.value) url += `&action=${logFilter.value}`
-    const { data } = await api.get(url)
-    let list = data.results || data
-    if (logKeyword.value) {
-      const kw = logKeyword.value.toLowerCase()
-      list = list.filter(r => (r.operator||'').toLowerCase().includes(kw) || (r.detail||'').toLowerCase().includes(kw))
-    }
-    logs.value = list
-    logTotal.value = data.count || list.length
+    const params = { page: p, page_size: pageSize.value }
+    if (logFilter.value) params.method = logFilter.value
+    if (logKeyword.value) params.search = logKeyword.value
+    const { data } = await api.get('system/operation-logs/', { params })
+    logs.value = data.results || data
+    logTotal.value = data.count || logs.value.length
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '操作日志加载失败。'))
   } finally { loading.value = false }
 }
 
@@ -159,16 +155,28 @@ const openRoleDialog = (row) => {
 }
 
 const saveRole = async () => {
-  const id = editingRole.value.id
-  if (id) {
-    await api.put(`system/roles/${id}/`, editingRole.value)
-    ElMessage.success('更新成功')
-  } else {
-    await api.post('system/roles/', editingRole.value)
-    ElMessage.success('创建成功')
+  try {
+    const id = editingRole.value.id
+    if (id) {
+      await api.patch(`system/roles/${id}/`, {
+        name: editingRole.value.name,
+        description: editingRole.value.description,
+      })
+      ElMessage.success('更新成功')
+    } else {
+      await api.post('system/roles/', {
+        name: editingRole.value.name,
+        code: editingRole.value.code,
+        description: editingRole.value.description,
+        permissions: [],
+      })
+      ElMessage.success('创建成功')
+    }
+    roleDialogVisible.value = false
+    await loadRoles()
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '角色保存失败。'))
   }
-  roleDialogVisible.value = false
-  loadRoles()
 }
 
 const loadTab = (tab) => {

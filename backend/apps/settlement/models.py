@@ -1,4 +1,5 @@
 from django.db import models
+from apps.common.api_utils import generate_business_no
 from apps.project.models import Project
 from apps.contract.models import Contract
 
@@ -117,10 +118,20 @@ class PurchaseSettlement(models.Model):
             raise ValueError("结算单变更必须填写原因")
         # 创建变更记录（克隆当前单据为草稿）
         new_settle = PurchaseSettlement.objects.create(
-            settlement_no=f"{self.settlement_no}-C",
+            settlement_no=generate_business_no('PSET-C'),
             contract=self.contract,
             project=self.project,
             supplier_name=self.supplier_name,
+            settlement_qty=self.settlement_qty,
+            settlement_amount=self.settlement_amount,
+            tax_amount=self.tax_amount,
+            surcharge=self.surcharge,
+            total_amount=self.total_amount,
+            deduction_amount=self.deduction_amount,
+            already_paid_amount=self.already_paid_amount,
+            tail_amount=self.tail_amount,
+            final_amount=self.final_amount,
+            payment_status=self.payment_status,
             remark=f"变更自 {self.settlement_no}，原因：{change_remark}",
             status='draft',
         )
@@ -207,12 +218,18 @@ class SalesSettlement(models.Model):
         self.effect()
 
     def effect(self):
+        if self.status not in ['pending', 'approved']:
+            raise ValueError("当前状态不能生效")
         self.status = 'in_effect'
         self.save(update_fields=['status', 'updated_at'])
 
     def record_receipt(self, received_amount):
+        if self.status not in ['in_effect', 'partial']:
+            raise ValueError("只有已生效或部分收付状态才能记录收款")
         from decimal import Decimal
         received = Decimal(str(received_amount))
+        if received <= 0:
+            raise ValueError("收款金额必须大于0")
         current = Decimal(str(self.already_paid_amount or 0))
         self.already_paid_amount = current + received
         final = Decimal(str(self.final_amount or 0))
@@ -233,10 +250,20 @@ class SalesSettlement(models.Model):
         if not change_remark or not change_remark.strip():
             raise ValueError("结算单变更必须填写原因")
         new_settle = SalesSettlement.objects.create(
-            settlement_no=f"{self.settlement_no}-C",
+            settlement_no=generate_business_no('SSET-C'),
             contract=self.contract,
             project=self.project,
             customer_name=self.customer_name,
+            settlement_qty=self.settlement_qty,
+            settlement_amount=self.settlement_amount,
+            tax_amount=self.tax_amount,
+            surcharge=self.surcharge,
+            total_amount=self.total_amount,
+            deduction_amount=self.deduction_amount,
+            already_paid_amount=self.already_paid_amount,
+            tail_amount=self.tail_amount,
+            final_amount=self.final_amount,
+            payment_status=self.payment_status,
             remark=f"变更自 {self.settlement_no}，原因：{change_remark}",
             status='draft',
         )

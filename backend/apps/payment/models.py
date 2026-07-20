@@ -1,4 +1,11 @@
-from django.db import models
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
+from django.db import models, transaction
+from django.db.models import Sum
+from django.utils import timezone
+
+from apps.common.api_utils import generate_business_no
 from apps.project.models import Project
 from apps.partner.models import Partner
 
@@ -25,6 +32,15 @@ class PaymentRequest(models.Model):
     """付款申请"""
     request_no = models.CharField('申请单号', max_length=50, unique=True)
     project = models.ForeignKey(Project, verbose_name='批次', on_delete=models.PROTECT, related_name='payment_requests', null=True, blank=True)
+    contract = models.ForeignKey(
+        'contract.Contract', verbose_name='合同', on_delete=models.PROTECT,
+        related_name='payment_requests', null=True, blank=True,
+    )
+    payment_stage = models.ForeignKey(
+        'contract.ContractPaymentStage', verbose_name='合同付款阶段',
+        on_delete=models.PROTECT, related_name='payment_requests',
+        null=True, blank=True,
+    )
     partner = models.ForeignKey(Partner, verbose_name='收款方', on_delete=models.PROTECT, related_name='payment_requests')
     payment_type = models.CharField('付款类型', max_length=20, choices=PaymentType.choices, default=PaymentType.INSTALLMENT)
     estimated_amount = models.DecimalField('暂估金额', max_digits=12, decimal_places=2, null=True, blank=True)
@@ -57,6 +73,17 @@ class PaymentRequest(models.Model):
 
     def __str__(self):
         return f"{self.request_no} - {self.partner.name} - ¥{self.amount}"
+
+    def clean(self):
+        super().clean()
+        if (
+            self.payment_stage_id
+            and self.contract_id
+            and self.payment_stage.contract_id != self.contract_id
+        ):
+            raise ValidationError({
+                'payment_stage': '付款阶段必须属于所选合同。',
+            })
 
     # ========== 付款申请状态流转 ==========
     FLOW_NEXT = {
@@ -97,19 +124,75 @@ class PaymentRequest(models.Model):
         self.approval_remark = remark
         self.save(update_fields=['status', 'approver', 'approval_remark', 'updated_at'])
 
-    def register_payment(self, bank_flow_no='', amount=None):
-        """财务执行付款登记：审批通过 → 已付款"""
+    def register_payment(
+        self,
+        bank_flow_no='',
+        amount=None,
+        *,
+        payment_date=None,
+        payment_method='bank',
+        voucher_no='',
+        payer_account='',
+        payer_bank='',
+        remark='',
+        creator='',
+    ):
+        """财务执行付款登记，并在付清后将申请置为已付款。
+
+        付款记录和申请状态在同一个事务内写入；支持分次登记，
+        未达到申请金额时保持“审批通过”状态。
+        """
         from core_rules import PaymentRules
-        if self.status != PaymentStatus.APPROVED:
-            raise ValueError("必须审批通过后才能执行付款")
-        from django.utils import timezone
-        pay_amount = amount if amount is not None else float(self.amount or 0)
-        PaymentRules.require_bank_flow_on_payment(self, bank_flow_no)  # 规则6
-        PaymentRules.cannot_exceed_payable(self, pay_amount)             # 规则5
-        self.status = PaymentStatus.PAID
-        self.actual_pay_date = timezone.now().date()
-        self.bank_flow_no = bank_flow_no
-        self.save(update_fields=['status', 'actual_pay_date', 'bank_flow_no', 'updated_at'])
+
+        if not self.pk:
+            raise ValueError("付款申请尚未保存")
+
+        with transaction.atomic():
+            locked = PaymentRequest.objects.select_for_update().get(pk=self.pk)
+            if locked.status != PaymentStatus.APPROVED:
+                raise ValueError("必须审批通过后才能执行付款")
+
+            already_paid = locked.records.aggregate(total=Sum('amount'))['total'] or Decimal('0')
+            remaining = Decimal(str(locked.amount)) - Decimal(str(already_paid))
+            pay_amount = remaining if amount is None else Decimal(str(amount))
+            if pay_amount <= 0:
+                raise ValueError("付款金额必须大于0")
+
+            PaymentRules.require_bank_flow_on_payment(locked, bank_flow_no)
+            PaymentRules.cannot_exceed_payable(locked, pay_amount)
+
+            actual_date = payment_date or timezone.localdate()
+            record = PaymentRecord.objects.create(
+                payment_no=generate_business_no('PAYREC'),
+                request=locked,
+                project=locked.project,
+                partner=locked.partner,
+                amount=pay_amount,
+                payment_date=actual_date,
+                payment_method=payment_method,
+                voucher_no=voucher_no or bank_flow_no,
+                payer_account=payer_account,
+                payer_bank=payer_bank,
+                remark=remark,
+                creator=creator,
+            )
+
+            total_paid = Decimal(str(already_paid)) + pay_amount
+            locked.status = (
+                PaymentStatus.PAID
+                if total_paid == Decimal(str(locked.amount))
+                else PaymentStatus.APPROVED
+            )
+            locked.actual_pay_date = actual_date
+            locked.bank_flow_no = bank_flow_no
+            locked.save(update_fields=[
+                'status', 'actual_pay_date', 'bank_flow_no', 'updated_at',
+            ])
+
+        self.status = locked.status
+        self.actual_pay_date = locked.actual_pay_date
+        self.bank_flow_no = locked.bank_flow_no
+        return record
 
     def close(self):
         """关闭：草稿/已付款 → 已关闭"""
@@ -204,5 +287,65 @@ class FinalSettlement(models.Model):
         from core_rules import PaymentRules
         tail = PaymentRules.calc_tail_amount(self)
         self.final_amount = tail
-        self.save(update_fields=['final_amount', 'updated_at'])
+        self.save(update_fields=[
+            'contract_amount', 'received_amount', 'paid_amount',
+            'final_amount', 'updated_at',
+        ])
         return tail
+
+
+class ContractFinalSettlement(models.Model):
+    """按批次和合同分别记录的最终结算；不替换旧的一批一张记录。"""
+
+    STATUS_CHOICES = [
+        ('pending', '待确认'),
+        ('confirmed', '已确认'),
+        ('settled', '已结清'),
+        ('disputed', '有争议'),
+    ]
+
+    settlement_no = models.CharField('结算单号', max_length=50, unique=True)
+    project = models.ForeignKey(
+        Project, verbose_name='批次', on_delete=models.PROTECT,
+        related_name='contract_final_settlements',
+    )
+    contract = models.ForeignKey(
+        'contract.Contract', verbose_name='合同', on_delete=models.PROTECT,
+        related_name='project_final_settlements',
+    )
+    contract_amount = models.DecimalField(
+        '合同金额快照', max_digits=15, decimal_places=2, default=0,
+    )
+    received_amount = models.DecimalField(
+        '已收款', max_digits=15, decimal_places=2, default=0,
+    )
+    paid_amount = models.DecimalField(
+        '已付款', max_digits=15, decimal_places=2, default=0,
+    )
+    final_amount = models.DecimalField(
+        '尾差金额', max_digits=15, decimal_places=2, default=0,
+        help_text='模拟/人工确认值；D04-D08确认前不自动计算。',
+    )
+    status = models.CharField(
+        '状态', max_length=20, choices=STATUS_CHOICES, default='pending',
+    )
+    remark = models.TextField('备注', blank=True)
+    created_at = models.DateTimeField('创建时间', auto_now_add=True)
+    updated_at = models.DateTimeField('更新时间', auto_now=True)
+
+    class Meta:
+        verbose_name = '分合同最终结算'
+        verbose_name_plural = verbose_name
+        ordering = ['-created_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['project', 'contract'],
+                name='uniq_contract_final_project_contract',
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.settlement_no} - {self.project.project_no} - "
+            f"{self.contract.contract_no}"
+        )

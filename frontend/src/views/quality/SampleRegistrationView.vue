@@ -14,7 +14,7 @@
 
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="registration_no" label="登记单号" width="150" />
-      <el-table-column prop="request.request_no" label="送检申请" width="140" />
+      <el-table-column prop="request_no" label="送检申请" width="140" />
       <el-table-column prop="sample_no" label="样品编号" width="120" />
       <el-table-column prop="sample_name" label="样品名称" min-width="150" />
       <el-table-column prop="sample_source" label="样品来源" min-width="120" show-overflow-tooltip />
@@ -24,10 +24,12 @@
       </el-table-column>
       <el-table-column prop="testing_lab" label="检测实验室" min-width="120" show-overflow-tooltip />
       <el-table-column prop="sampling_time" label="采样时间" width="160" />
-      <el-table-column label="操作" width="180" fixed="right">
+      <el-table-column label="操作" width="260" fixed="right">
         <template #default="{ row }">
           <el-button v-if="row.sample_status==='registered'" size="small" type="primary" @click="doSend(row)">送检</el-button>
-          <el-button size="small" @click="openEdit(row)">编辑</el-button>
+          <el-button v-if="row.sample_status==='sent'" size="small" type="warning" @click="doStartTesting(row)">开始检测</el-button>
+          <el-button v-if="row.sample_status==='testing'" size="small" type="success" @click="doComplete(row)">完成检测</el-button>
+          <el-button v-if="row.sample_status==='registered'" size="small" @click="openEdit(row)">编辑</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -79,22 +81,45 @@ const loadData = async () => {
 }
 const loadRequests = async () => {
   const { data } = await api.get('quality/requests/')
-  requests.value = (data.results || data).filter(r => r.status === 'approved')
+  requests.value = (data.results || data).filter(r => r.status !== 'pending')
 }
-const openDialog = () => { editing.value = { sample_status:'registered' }; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, request: row.request?.id }; dialogVisible.value = true }
+const openDialog = () => { editing.value = {}; dialogVisible.value = true }
+const openEdit = (row) => { editing.value = { ...row, request: row.request?.id || row.request }; dialogVisible.value = true }
 const submit = async () => {
   const id = editing.value.id
   const method = id ? 'put' : 'post'
   const url = id ? `quality/samples/${id}/` : 'quality/samples/'
-  await api[method](url, editing.value)
+  const payload = {
+    request: editing.value.request || null,
+    project: editing.value.project || null,
+    sample_no: editing.value.sample_no,
+    sample_name: editing.value.sample_name,
+    sample_source: editing.value.sample_source || '',
+    sampling_time: editing.value.sampling_time || null,
+    sampling_location: editing.value.sampling_location || '',
+    sample_quantity: editing.value.sample_quantity ?? null,
+    testing_lab: editing.value.testing_lab || '',
+    lab_contact: editing.value.lab_contact || '',
+    remark: editing.value.remark || '',
+  }
+  await api[method](url, payload)
   dialogVisible.value = false
   ElMessage.success('保存成功')
   loadData()
 }
 const doSend = async (row) => {
-  await api.patch(`quality/samples/${row.id}/`, { sample_status:'sent' })
+  await api.post(`quality/samples/${row.id}/send/`)
   ElMessage.success('已标记为已送检')
+  loadData()
+}
+const doStartTesting = async (row) => {
+  await api.post(`quality/samples/${row.id}/start-testing/`)
+  ElMessage.success('已开始检测')
+  loadData()
+}
+const doComplete = async (row) => {
+  await api.post(`quality/samples/${row.id}/complete/`)
+  ElMessage.success('检测已完成')
   loadData()
 }
 

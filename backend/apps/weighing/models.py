@@ -1,4 +1,9 @@
-from django.db import models
+from decimal import Decimal, InvalidOperation
+
+from django.db import models, transaction
+from django.utils import timezone
+
+from apps.common.api_utils import generate_business_no
 from apps.project.models import Project
 from apps.partner.models import Vehicle, Site
 
@@ -24,6 +29,10 @@ class WeighingStatus(models.TextChoices):
 class WeighingTrip(models.Model):
     """过磅行程（一次完整的皮重→毛重过程）"""
     trip_no = models.CharField('行程编号', max_length=50, unique=True)
+    transport_task = models.OneToOneField(
+        'logistics.TransportTask', verbose_name='运输任务', on_delete=models.PROTECT,
+        related_name='weighing_trip', null=True, blank=True,
+    )
     project = models.ForeignKey(Project, verbose_name='批次', on_delete=models.PROTECT, related_name='weighing_trips')
     vehicle = models.ForeignKey(Vehicle, verbose_name='车辆', on_delete=models.PROTECT)
     trip_count = models.IntegerField('第几次运输', default=1, help_text='同批次内第几次运输')
@@ -62,53 +71,89 @@ class WeighingTrip(models.Model):
     def __str__(self):
         return f"{self.trip_no} - {self.project.project_no} - 第{self.trip_count}次"
 
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        errors = {}
+        if self.transport_task_id:
+            if self.project_id != self.transport_task.project_id:
+                errors['project'] = '称重行程批次必须与运输任务一致。'
+            if self.transport_task.vehicle_id and self.vehicle_id != self.transport_task.vehicle_id:
+                errors['vehicle'] = '称重车辆必须与运输任务一致。'
+        if errors:
+            raise ValidationError(errors)
+
     # ========== 过磅状态流转 ==========
+    @staticmethod
+    def _positive_weight(value, label):
+        try:
+            weight = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError(f"{label}必须是有效数字") from exc
+        if weight <= 0:
+            raise ValueError(f"{label}必须大于0")
+        return weight
+
+    @transaction.atomic
     def weigh_depart(self, tare_weight, tare_site=None, operator=''):
         """出发称重（皮重）：待出发称重 → 已出发称重"""
         if self.status != WeighingStatus.PENDING_DEPART:
             raise ValueError("只有待出发称重状态才能进行出发称重")
+        if self.transport_task_id and self.transport_task.status != 'pending_depart':
+            raise ValueError("运输任务尚未完成装车，不能进行出发称重")
+        tare_weight = self._positive_weight(tare_weight, '皮重')
         from apps.weighing.models import WeighingRecord, WeighingType
         record = WeighingRecord.objects.create(
+            weighing_no=generate_business_no('WG'),
             trip=self,
             project=self.project,
             vehicle=self.vehicle,
             weighing_type=WeighingType.TARE,
+            weighing_time=timezone.now(),
             weight=tare_weight,
             site=tare_site,
             operator=operator,
         )
         self.tare_record = record
+        self.tare_site = tare_site
         self.status = WeighingStatus.DEPART_WEIGHED
-        self.save(update_fields=['tare_record', 'status', 'updated_at'])
+        self.save(update_fields=['tare_record', 'tare_site', 'status', 'updated_at'])
         return record
 
+    @transaction.atomic
     def arrive_weigh(self, gross_weight, gross_site=None, operator=''):
-        """到达称重（毛重）：已出发称重 → 已到达称重 或 差异待处理"""
+        """到达称重（毛重）：已出发称重 → 已到达称重。"""
         if self.status != WeighingStatus.DEPART_WEIGHED:
             raise ValueError("只有已出发称重状态才能进行到达称重")
+        if self.transport_task_id and self.transport_task.status != 'arrived':
+            raise ValueError("运输任务尚未到达，不能进行到达称重")
+        if not self.tare_record_id:
+            raise ValueError("缺少皮重记录，不能进行到达称重")
+        gross_weight = self._positive_weight(gross_weight, '毛重')
+        tare_weight = Decimal(str(self.tare_record.weight))
+        if gross_weight <= tare_weight:
+            raise ValueError("毛重必须大于皮重")
         from apps.weighing.models import WeighingRecord, WeighingType
         record = WeighingRecord.objects.create(
+            weighing_no=generate_business_no('WG'),
             trip=self,
             project=self.project,
             vehicle=self.vehicle,
             weighing_type=WeighingType.GROSS_ARRIVED,
+            weighing_time=timezone.now(),
             weight=gross_weight,
             site=gross_site,
             operator=operator,
         )
         self.gross_record = record
-        # 计算差异
-        if self.tare_record and gross_weight:
-            diff = abs(float(gross_weight) - float(self.tare_record.weight))
-            if diff > float(self.diff_threshold):
-                self.status = WeighingStatus.DIFF_PENDING
-                self.abnormal_flag = 'Y'
-            else:
-                self.net_weight = gross_weight - self.tare_record.weight
-                self.status = WeighingStatus.ARRIVAL_WEIGHED
-        else:
-            self.status = WeighingStatus.ARRIVAL_WEIGHED
-        self.save(update_fields=['gross_record', 'status', 'net_weight', 'abnormal_flag', 'updated_at'])
+        self.gross_site = gross_site
+        self.net_weight = gross_weight - tare_weight
+        self.status = WeighingStatus.ARRIVAL_WEIGHED
+        self.abnormal_flag = 'N'
+        self.save(update_fields=[
+            'gross_record', 'gross_site', 'status', 'net_weight',
+            'abnormal_flag', 'updated_at',
+        ])
         return record
 
     def request_reweigh(self):
@@ -118,40 +163,96 @@ class WeighingTrip(models.Model):
         self.status = WeighingStatus.PENDING_REWEIGH
         self.save(update_fields=['status', 'updated_at'])
 
-    def reweigh_done(self, new_gross_weight, operator=''):
+    @transaction.atomic
+    def reweigh_done(self, new_gross_weight, operator='', site=None):
         """复磅完成：待复磅 → 已复磅 → 差异待处理 或 已完成"""
         if self.status != WeighingStatus.PENDING_REWEIGH:
             raise ValueError("只有待复磅状态才能完成复磅")
+        if not self.tare_record_id or not self.gross_record_id:
+            raise ValueError("复磅前必须存在原皮重和毛重记录")
+        new_gross_weight = self._positive_weight(new_gross_weight, '复磅毛重')
+        tare_weight = Decimal(str(self.tare_record.weight))
+        if new_gross_weight <= tare_weight:
+            raise ValueError("复磅毛重必须大于皮重")
+        original_gross = self.gross_record
         from apps.weighing.models import WeighingRecord, WeighingType
         record = WeighingRecord.objects.create(
+            weighing_no=generate_business_no('WG'),
             trip=self,
             project=self.project,
             vehicle=self.vehicle,
             weighing_type=WeighingType.GROSS_ARRIVED,
+            weighing_time=timezone.now(),
             weight=new_gross_weight,
+            site=site or original_gross.site,
             operator=operator,
             is_reweigh=True,
-            original_record=self.gross_record,
+            original_record=original_gross,
         )
         self.gross_record = record
-        diff = abs(float(new_gross_weight) - float(self.tare_record.weight))
-        if diff > float(self.diff_threshold):
+        self.gross_site = record.site
+        self.net_weight = new_gross_weight - tare_weight
+        diff = abs(new_gross_weight - Decimal(str(original_gross.weight)))
+        if diff > Decimal(str(self.diff_threshold)):
             self.status = WeighingStatus.DIFF_PENDING
             self.abnormal_flag = 'Y'
         else:
-            self.net_weight = new_gross_weight - self.tare_record.weight
             self.status = WeighingStatus.REWEIGHED
-        self.save(update_fields=['gross_record', 'status', 'net_weight', 'abnormal_flag', 'updated_at'])
+            self.abnormal_flag = 'N'
+        self.save(update_fields=[
+            'gross_record', 'gross_site', 'status', 'net_weight',
+            'abnormal_flag', 'updated_at',
+        ])
+        if self.status == WeighingStatus.DIFF_PENDING and self.transport_task_id:
+            from apps.handling.models import HandlingException
+            from apps.logistics.models import TransportTask
+
+            task = TransportTask.objects.select_for_update().get(
+                pk=self.transport_task_id,
+            )
+            if task.status != 'exception':
+                task.enter_exception()
+            HandlingException.objects.create(
+                exception_no=generate_business_no('HEX'),
+                task=task,
+                project=task.project,
+                exception_type='weighing',
+                handling_type='weighing',
+                description=(
+                    f'复磅毛重与原毛重相差 {diff} 吨，'
+                    f'超过阈值 {self.diff_threshold} 吨。'
+                ),
+                reporter=operator,
+            )
         return record
 
-    def resolve_diff(self):
+    @transaction.atomic
+    def resolve_diff(self, operator=''):
         """差异处理完成：差异待处理 → 已完成（异常关闭后）"""
         if self.status != WeighingStatus.DIFF_PENDING:
             raise ValueError("只有在差异待处理状态才能处理差异")
+        if not self.tare_record_id or not self.gross_record_id:
+            raise ValueError("缺少有效皮重或毛重记录")
+        self.net_weight = Decimal(str(self.gross_record.weight)) - Decimal(str(self.tare_record.weight))
         self.status = WeighingStatus.COMPLETED
         self.abnormal_flag = 'N'
-        self.save(update_fields=['status', 'abnormal_flag', 'updated_at'])
+        self.save(update_fields=['net_weight', 'status', 'abnormal_flag', 'updated_at'])
+        if self.transport_task_id:
+            from apps.handling.models import HandlingException
 
+            active_exceptions = HandlingException.objects.select_for_update().filter(
+                task_id=self.transport_task_id,
+                exception_type='weighing',
+                status__in=['reported', 'handling'],
+            )
+            for exception in active_exceptions:
+                exception.resolve(
+                    operator or '系统',
+                    '重量差异已处理，本次过磅以有效复磅结果作为现场净重候选。',
+                )
+        self.sync_to_project()
+
+    @transaction.atomic
     def complete(self):
         """完成：已到达称重 / 已复磅 → 已完成"""
         if self.status not in [WeighingStatus.ARRIVAL_WEIGHED, WeighingStatus.REWEIGHED]:
@@ -165,19 +266,20 @@ class WeighingTrip(models.Model):
         规则5：单车净重汇总回写至批次重量汇总
         累加所有已完成 trip 的净重，写入 project.actual_qty
         """
-        from decimal import Decimal
-        project = self.project
-        if not project:
+        if not self.project_id:
             return
-        completed_trips = project.weighing_trips.filter(
-            status__in=[WeighingStatus.ARRIVAL_WEIGHED, WeighingStatus.REWEIGHED, WeighingStatus.COMPLETED]
-        )
-        total_net = sum(
-            Decimal(str(t.net_weight or 0))
-            for t in completed_trips
-        )
-        project.actual_qty = total_net
-        project.save(update_fields=['actual_qty', 'updated_at'])
+        with transaction.atomic():
+            project = Project.objects.select_for_update().get(pk=self.project_id)
+            completed_trips = project.weighing_trips.filter(
+                status=WeighingStatus.COMPLETED,
+            )
+            total_net = sum(
+                (Decimal(str(t.net_weight or 0)) for t in completed_trips),
+                Decimal('0'),
+            )
+            project.actual_qty = total_net
+            project.save(update_fields=['actual_qty', 'updated_at'])
+        self.project.actual_qty = total_net
 
 
 class WeighingRecord(models.Model):
