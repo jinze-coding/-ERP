@@ -11,36 +11,53 @@ export const navigationGroups = [
     anyPermissions: ['project.view_project'],
     children: [
       { label: '批次列表', path: '/project', anyPermissions: ['project.view_project'] },
-      { label: '三列车分组', path: '/project/vehicle-group', anyPermissions: ['project.change_project'] },
-      { label: '进度时间轴', path: '/project/timeline-list', anyPermissions: ['project.view_project'] },
-      { label: '批次异常', path: '/project/exception', anyPermissions: ['project.view_project'] },
     ],
   },
   {
     key: 'business',
     label: '合同与资金',
     anyRoles: ['sales_clerk', 'finance_staff', 'management'],
-    anyPermissions: ['contract.view_contract', 'payment.view_paymentrequest', 'payment.view_paymentrecord'],
+    anyPermissions: [
+      'contract.view_contract', 'payment.view_paymentrequest', 'payment.view_paymentrecord',
+      'payment.view_receivablerecord', 'payment.view_finalsettlement',
+      'payment.view_contractfinalsettlement',
+    ],
     children: [
       { label: '合同中心', path: '/contract', anyPermissions: ['contract.view_contract'] },
       { label: '付款申请', path: '/payment/request', anyPermissions: ['payment.view_paymentrequest'] },
-      { label: '付款与收款', path: '/payment/record', anyPermissions: ['payment.view_paymentrecord'] },
-      { label: '尾款与台账', path: '/payment/final', anyPermissions: ['payment.view_finalsettlement'] },
-      { label: '单证中心', path: '/document/upload', anyRoles: ['document_clerk'], anyPermissions: ['certificate.view_certificaterecord'] },
+      { label: '付款与收款', path: '/payment/record', anyPermissions: ['payment.view_paymentrecord', 'payment.view_receivablerecord'] },
+      { label: '尾款与台账', path: '/payment/final', anyPermissions: ['payment.view_finalsettlement', 'payment.view_contractfinalsettlement', 'payment.view_paymentrecord'] },
+      { label: '单证中心', path: '/document', anyPermissions: ['certificate.view_certificaterecord'] },
     ],
   },
   {
     key: 'transport',
     label: '运输与现场',
     anyRoles: ['dispatcher', 'logistics_auditor', 'field_operator', 'weighbridge_operator'],
-    anyPermissions: ['logistics.view_transporttask', 'handling.view_arrivalnotice', 'weighing.view_weighingrecord'],
+    anyPermissions: [
+      'logistics.view_railwayplan', 'logistics.view_arrivalplan', 'logistics.view_vehiclerequest',
+      'logistics.view_transporttask', 'logistics.view_transportexception',
+      'handling.view_arrivalnotice', 'handling.view_loadingplan', 'handling.view_unloadingplan',
+      'handling.view_goodsreceipt', 'weighing.view_weighingtrip', 'weighing.view_weighingrecord',
+    ],
     children: [
-      { label: '现场任务', path: '/field/tasks', anyRoles: ['field_operator', 'weighbridge_operator', 'dispatcher'] },
-      { label: '铁路与请车', path: '/logistics/railway', anyPermissions: ['logistics.view_railwayplan'] },
-      { label: '到站与派车', path: '/logistics/arrival', anyPermissions: ['logistics.view_arrivalplan', 'logistics.view_transporttask'] },
-      { label: '装卸作业', path: '/handling', anyPermissions: ['handling.view_arrivalnotice', 'handling.change_arrivalnotice'] },
-      { label: '现场过磅', path: '/weighing/departure', anyPermissions: ['weighing.view_weighingrecord', 'weighing.add_weighingrecord'] },
-      { label: '在途与异常', path: '/logistics/track', anyPermissions: ['logistics.view_transporttask'] },
+      {
+        label: '运输调度中心', path: '/transport/dispatch',
+        anyRoles: ['dispatcher', 'logistics_auditor'],
+        anyPermissions: [
+          'logistics.view_railwayplan', 'logistics.view_arrivalplan', 'logistics.view_vehiclerequest',
+          'logistics.view_transporttask', 'logistics.view_transportexception',
+        ],
+      },
+      {
+        label: '现场作业中心', path: '/transport/field',
+        anyRoles: ['dispatcher', 'logistics_auditor', 'field_operator', 'weighbridge_operator'],
+        anyPermissions: [
+          'logistics.view_transporttask', 'handling.view_arrivalnotice', 'handling.view_loadingplan',
+          'handling.view_unloadingplan', 'handling.view_goodsreceipt',
+          'weighing.view_weighingtrip', 'weighing.view_weighingrecord',
+        ],
+      },
     ],
   },
   {
@@ -95,7 +112,10 @@ export const canAccessItem = (item, session) => {
 
 export const visibleNavigation = (session) => navigationGroups
   .map((group) => {
-    const children = (group.children || []).filter((item) => canAccessItem(item, session))
+    const groupAccessible = canAccessItem(group, session)
+    const children = group.adminOnly && !groupAccessible
+      ? []
+      : (group.children || []).filter((item) => canAccessItem(item, session))
     return { ...group, children }
   })
   .filter((group) => canAccessItem(group, session) || group.children.length > 0)

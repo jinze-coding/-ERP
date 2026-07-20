@@ -103,9 +103,12 @@ class CertificateRecord(models.Model):
 
     def file_url(self):
         """Rule 5: 文件可预览/下载的URL"""
-        if self.file_path:
-            return f"/media/{self.file_path}"
-        return None
+        path = (self.file_path or '').strip()
+        if not path:
+            return None
+        if path.startswith(('http://', 'https://', '/media/')):
+            return path
+        return f"/media/{path.lstrip('/')}"
 
     # ========== 单证状态流转 ==========
     FLOW_NEXT = {
@@ -133,10 +136,15 @@ class CertificateRecord(models.Model):
         """上传文件：未上传 → 已上传未提交"""
         if self.status != CertificateStatus.NOT_UPLOADED:
             raise ValueError("只有未上传状态才能执行上传")
+        if not file_path or not file_path.strip():
+            raise ValueError("请先上传单证文件")
         self.file_path = file_path
         self.file_name = file_name
+        self.status = CertificateStatus.UPLOADED
         self._add_history('upload', operator, file_name)
-        self._transition_to(CertificateStatus.UPLOADED, operator)
+        self.save(update_fields=[
+            'file_path', 'file_name', 'status', 'history', 'updated_at',
+        ])
 
     def submit(self, operator=''):
         """提交审核：已上传未提交 → 待审核"""
@@ -146,7 +154,7 @@ class CertificateRecord(models.Model):
         CertificateRules.can_submit_for_approval(self)
         self._transition_to(CertificateStatus.PENDING, operator)
 
-    def approve(self, reviewer=''):
+    def approve(self, reviewer='', remark=''):
         """审核通过：待审核 → 审核通过"""
         if self.status != CertificateStatus.PENDING:
             raise ValueError("只有待审核状态才能审核")
@@ -154,8 +162,12 @@ class CertificateRecord(models.Model):
         self.status = CertificateStatus.APPROVED
         self.reviewer = reviewer
         self.reviewed_at = timezone.now()
-        self._add_history('approve', reviewer)
-        self.save(update_fields=['status', 'reviewer', 'reviewed_at', 'history', 'updated_at'])
+        self.review_remark = remark
+        self._add_history('approve', reviewer, remark)
+        self.save(update_fields=[
+            'status', 'reviewer', 'reviewed_at', 'review_remark',
+            'history', 'updated_at',
+        ])
 
     def reject(self, reviewer='', remark=''):
         """审核驳回：待审核 → 审核驳回 → 重新上传"""
@@ -175,16 +187,34 @@ class CertificateRecord(models.Model):
         """重新上传：审核驳回 → 已上传未提交"""
         if self.status != CertificateStatus.REJECTED:
             raise ValueError("只有审核驳回状态才能重新上传")
+        if not file_path or not file_path.strip():
+            raise ValueError("请先上传新的单证文件")
+        old_file_path = self.file_path
         self.file_path = file_path
         self.file_name = file_name
-        self._add_history('re_upload', operator, file_name)
-        self._transition_to(CertificateStatus.UPLOADED, operator)
+        self.status = CertificateStatus.UPLOADED
+        self.reviewer = ''
+        self.reviewed_at = None
+        self.review_remark = ''
+        self._add_history(
+            're_upload', operator,
+            f'{old_file_path or "-"} -> {file_path}; {file_name}',
+        )
+        self.save(update_fields=[
+            'file_path', 'file_name', 'status', 'reviewer', 'reviewed_at',
+            'review_remark', 'history', 'updated_at',
+        ])
 
-    def archive(self, operator=''):
+    def archive(self, operator='', archive_location=''):
         """归档：审核通过 → 已归档"""
         if self.status != CertificateStatus.APPROVED:
             raise ValueError("只有审核通过状态才能归档")
         from django.utils import timezone
         self.archived_at = timezone.now()
-        self._add_history('archive', operator)
-        self._transition_to(CertificateStatus.ARCHIVED, operator)
+        self.archive_location = archive_location
+        self.status = CertificateStatus.ARCHIVED
+        self._add_history('archive', operator, archive_location)
+        self.save(update_fields=[
+            'status', 'archived_at', 'archive_location', 'history',
+            'updated_at',
+        ])

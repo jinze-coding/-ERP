@@ -21,8 +21,8 @@
 
     <el-table :data="exceptions" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="exception_no" label="异常编号" width="150" />
-      <el-table-column prop="project.project_no" label="批次" width="130">
-        <template #default="{ row }">{{ row.project?.project_no }}</template>
+      <el-table-column prop="project_no" label="批次" width="130">
+        <template #default="{ row }">{{ row.project_no || row.project }}</template>
       </el-table-column>
       <el-table-column prop="exception_type" label="类型" width="110">
         <template #default="{ row }">
@@ -42,11 +42,10 @@
       </el-table-column>
       <el-table-column prop="handler" label="处理人" width="100" />
       <el-table-column prop="created_at" label="上报时间" width="160" />
-      <el-table-column label="操作" width="180" fixed="right">
+      <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" type="warning" @click="openHandle(row)">处理</el-button>
+          <el-button v-if="!['resolved', 'closed'].includes(row.status)" size="small" type="warning" @click="openHandle(row)">处理</el-button>
           <el-button size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button size="small" type="danger" @click="delException(row.id)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -102,12 +101,14 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import api from '@/api/axios'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
+import { useRoute } from 'vue-router'
 
 const exceptions = ref([]), projects = ref([])
 const dialogVisible = ref(false), handleVisible = ref(false)
 const editing = ref({}), handleForm = ref({})
 const filterType = ref(''), filterSeverity = ref(''), filterStatus = ref('')
+const route = useRoute()
 
 const typeMap = { quality:'质量问题', transport:'运输异常', weighing:'过磅异常', document:'单证异常', damage:'货损异常', delay:'延迟异常', other:'其他' }
 const typeTag = { quality:'danger', transport:'warning', weighing:'warning', document:'', damage:'danger', delay:'warning', other:'info' }
@@ -121,6 +122,7 @@ const loadExceptions = async () => {
   if (filterType.value) params.append('exception_type', filterType.value)
   if (filterSeverity.value) params.append('severity', filterSeverity.value)
   if (filterStatus.value) params.append('status', filterStatus.value)
+  if (route.query.project) params.append('project', route.query.project)
   const url = 'project/exceptions/' + (params.toString() ? '?' + params.toString() : '')
   const { data } = await api.get(url)
   exceptions.value = data.results || data
@@ -129,9 +131,9 @@ const loadProjects = async () => {
   const { data } = await api.get('project/projects/')
   projects.value = data.results || data
 }
-const openCreate = () => { editing.value = { exception_no: '', exception_type: 'transport', severity: 'medium', description: '', status: 'reported' }; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, project: row.project?.id }; dialogVisible.value = true }
-const openHandle = (row) => { handleForm.value = { ...row, project: row.project?.id, status: row.status }; handleVisible.value = true }
+const openCreate = () => { editing.value = { project: route.query.project ? Number(route.query.project) : null, exception_no: '', exception_type: 'transport', severity: 'medium', description: '', status: 'reported' }; dialogVisible.value = true }
+const openEdit = (row) => { editing.value = { ...row, project: row.project }; dialogVisible.value = true }
+const openHandle = (row) => { handleForm.value = { ...row, project: row.project, status: row.status }; handleVisible.value = true }
 const saveException = async () => {
   const id = editing.value.id
   const payload = { ...editing.value }
@@ -150,8 +152,6 @@ const submitHandle = async () => {
   ElMessage.success('处理完成')
   loadExceptions()
 }
-const delException = (id) => ElMessageBox.confirm('确认删除？','提示',{type:'warning'}).then(() => api.delete(`project/exceptions/${id}/`).then(()=>{ElMessage.success('已删除');loadExceptions()}))
-
 onMounted(() => { loadExceptions(); loadProjects() })
 </script>
 

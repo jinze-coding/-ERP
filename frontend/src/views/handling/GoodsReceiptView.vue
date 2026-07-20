@@ -20,7 +20,7 @@
 
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="receipt_no" label="收货单号" width="150" />
-      <el-table-column prop="project.project_no" label="批次" width="130" />
+      <el-table-column prop="project_no" label="批次" width="130" />
       <el-table-column prop="cargo_description" label="货物描述" min-width="150" show-overflow-tooltip />
       <el-table-column prop="declared_weight" label="申报重量(吨)" width="120" align="right" />
       <el-table-column prop="actual_weight" label="实收重量(吨)" width="120" align="right" />
@@ -53,12 +53,12 @@
     <FormDrawer v-model="dialogVisible" :title="editing.id?'编辑收货单':'新建收货单'" size="560px" :dirty="dialogVisible" :show-draft="false" submit-text="保存" @submit="submit">
       <el-form :model="editing" label-width="120px">
         <el-form-item label="批次">
-          <el-select v-model="editing.project" value-key="id" style="width:100%" clearable filterable>
+          <el-select v-model="editing.project" value-key="id" style="width:100%" clearable filterable :disabled="Boolean(editing.id)">
             <el-option v-for="p in projects" :key="p.id" :label="`${p.project_no} - ${p.project_name}`" :value="p.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="卸货计划">
-          <el-select v-model="editing.unloading_plan" value-key="id" style="width:100%" clearable>
+          <el-select v-model="editing.unloading_plan" value-key="id" style="width:100%" clearable :disabled="Boolean(editing.id)">
             <el-option v-for="u in unloadingPlans" :key="u.id" :label="u.plan_no" :value="u.id" />
           </el-select>
         </el-form-item>
@@ -68,13 +68,6 @@
           <el-col :span="12"><el-form-item label="实收重量(吨)"><el-input-number v-model="editing.actual_weight" :min="0" :precision="3" style="width:100%" /></el-form-item></el-col>
         </el-row>
         <el-form-item label="质检单号"><el-input v-model="editing.quality_check_no" /></el-form-item>
-        <el-row :gutter="12">
-          <el-col :span="12"><el-form-item label="收货日期"><el-date-picker v-model="editing.receipt_date" type="date" value-format="YYYY-MM-DD" style="width:100%" /></el-form-item></el-col>
-          <el-col :span="12"><el-form-item label="收货人"><el-input v-model="editing.receiver" /></el-form-item></el-col>
-        </el-row>
-        <el-form-item label="收货方已确认"><el-switch v-model="editing.receiver_confirmed" /></el-form-item>
-        <el-form-item label="供货方已确认"><el-switch v-model="editing.supplier_confirmed" /></el-form-item>
-        <el-form-item label="异议原因" v-if="editing.status==='disputed'"><el-input v-model="editing.dispute_reason" type="textarea" /></el-form-item>
         <el-form-item label="备注"><el-input v-model="editing.remark" type="textarea" /></el-form-item>
       </el-form>
     </FormDrawer>
@@ -82,11 +75,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import api from '@/api/axios'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import FormDrawer from '@/components/FormDrawer.vue'
+import { transportContextParams } from '@/utils/transportContext'
 
+const route = useRoute()
 const records = ref([]), projects = ref([]), unloadingPlans = ref([])
 const dialogVisible = ref(false), editing = ref({})
 const filterStatus = ref(''), keyword = ref('')
@@ -100,29 +96,42 @@ const stats = computed(() => ({
 }))
 
 const loadData = async () => {
-  const { data } = await api.get('handling/goods-receipts/')
-  let list = (data.results || data)
-  if (filterStatus.value) list = list.filter(r => r.status === filterStatus.value)
-  if (keyword.value) list = list.filter(r => (r.receipt_no||'').includes(keyword.value))
-  records.value = list
+  const { data } = await api.get('handling/goods-receipts/', {
+    params: {
+      ...transportContextParams(route.query),
+      status: filterStatus.value || undefined,
+      search: keyword.value?.trim() || undefined,
+      page_size: 200,
+    },
+  })
+  records.value = data.results || data
 }
 const loadProjects = async () => {
   const { data } = await api.get('project/projects/')
   projects.value = data.results || data
 }
 const loadUnloadingPlans = async () => {
-  const { data } = await api.get('handling/unloading-plans/')
+  const { data } = await api.get('handling/unloading-plans/', {
+    params: { ...transportContextParams(route.query), status: 'completed', page_size: 200 },
+  })
   unloadingPlans.value = (data.results || data).filter(p => p.status === 'completed')
 }
-const openDialog = () => { editing.value = { status:'pending', receiver_confirmed:false, supplier_confirmed:false }; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, project: row.project?.id, unloading_plan: row.unloading_plan?.id }; dialogVisible.value = true }
+const openDialog = () => { editing.value = {}; dialogVisible.value = true }
+const openEdit = (row) => { editing.value = { ...row, project: row.project?.id || row.project, unloading_plan: row.unloading_plan?.id || row.unloading_plan }; dialogVisible.value = true }
 const submit = async () => {
   const id = editing.value.id
-  const method = id ? 'put' : 'post'
+  const method = id ? 'patch' : 'post'
   const url = id ? `handling/goods-receipts/${id}/` : 'handling/goods-receipts/'
-  const payload = { ...editing.value }
-  if (payload.actual_weight && payload.declared_weight) {
-    payload.weight_difference = (Number(payload.actual_weight) - Number(payload.declared_weight)).toFixed(3)
+  const payload = {
+    cargo_description: editing.value.cargo_description || '',
+    declared_weight: editing.value.declared_weight ?? null,
+    actual_weight: editing.value.actual_weight ?? null,
+    quality_check_no: editing.value.quality_check_no || '',
+    remark: editing.value.remark || '',
+  }
+  if (!id) {
+    payload.project = editing.value.project || null
+    payload.unloading_plan = editing.value.unloading_plan || null
   }
   await api[method](url, payload)
   dialogVisible.value = false
@@ -130,17 +139,32 @@ const submit = async () => {
   loadData()
 }
 const doConfirm = async (row) => {
-  await api.patch(`handling/goods-receipts/${row.id}/`, { status:'confirmed', receiver_confirmed: true, supplier_confirmed: true, receipt_date: new Date().toISOString().slice(0,10) })
+  await api.post(`handling/goods-receipts/${row.id}/confirm/`)
   ElMessage.success('已确认收货')
   loadData()
 }
 const doDispute = async (row) => {
-  await api.patch(`handling/goods-receipts/${row.id}/`, { status:'disputed' })
+  let reason
+  try {
+    const result = await ElMessageBox.prompt('请填写收货异议原因', '登记异议', {
+      confirmButtonText: '提交异议',
+      cancelButtonText: '取消',
+      inputValidator: value => Boolean(value?.trim()) || '异议原因不能为空',
+    })
+    reason = result.value.trim()
+  } catch {
+    return
+  }
+  await api.post(`handling/goods-receipts/${row.id}/dispute/`, { reason })
   ElMessage.success('已标记为有异议')
   loadData()
 }
 
 onMounted(() => { loadData(); loadProjects(); loadUnloadingPlans() })
+watch(
+  () => [route.query.task, route.query.project, route.query.train_group],
+  () => { loadData(); loadUnloadingPlans() },
+)
 </script>
 
 <style scoped>

@@ -32,10 +32,10 @@
         <span style="color:#888;font-size:13px">执行动作：</span>
         <el-button
           v-for="action in availableActions"
-          :key="action.to"
+          :key="action.action"
           :type="action.type"
           size="small"
-          @click="doTransition(action.to)"
+          @click="doTransition(action)"
         >
           {{ action.label }}
         </el-button>
@@ -48,12 +48,12 @@
           <el-timeline-item
             v-for="(h, i) in history"
             :key="i"
-            :timestamp="h.time"
+            :timestamp="h.event_time"
             placement="top"
           >
             <el-card shadow="never">
-              <div style="font-weight:bold">{{ h.from }} → {{ h.to }}</div>
-              <div style="color:#666;font-size:13px;margin-top:4px">{{ h.note }}</div>
+              <div style="font-weight:bold">{{ statusMap[h.from_status] || h.from_status || '-' }} → {{ statusMap[h.to_status] || h.to_status }}</div>
+              <div style="color:#666;font-size:13px;margin-top:4px">{{ h.operator || '系统' }} {{ h.remark || '' }}</div>
             </el-card>
           </el-timeline-item>
           <el-timeline-item v-if="!history.length" timestamp="—" placement="top">
@@ -76,36 +76,57 @@ import { ElMessage } from 'element-plus'
 const projects = ref([])
 const filterProject = ref('')
 const selectedProject = ref(null)
-const flowHistory = ref({})
-
-const statusMap = { draft:'草稿', confirmed:'已确认', in_progress:'执行中', completed:'已完成', cancelled:'已取消' }
-const statusTag = { draft:'info', confirmed:'', in_progress:'primary', completed:'success', cancelled:'danger' }
+const statusMap = {
+  draft:'草稿', pending_doc:'待上传资料', pending_approval:'待审核', approved:'审核通过',
+  pending_payment:'待付款', paid:'已付款', pending_vehicle:'待请车', vehicle_assigned:'已派车',
+  loading:'装车中', departed:'已发运', in_transit:'在途', arrived:'已到站', pending_unload:'待卸货',
+  unloading:'卸货中', unloaded:'已卸货', pending_weighing:'待过磅确认', pending_quality:'待质检',
+  pending_settlement:'待结算', settled:'已结算', archived:'已归档', exception:'异常处理中',
+}
+const statusTag = { draft:'info', pending_approval:'warning', exception:'danger', settled:'success', archived:'success' }
+const statusOrder = ['draft','pending_doc','pending_approval','approved','pending_payment','paid','pending_vehicle','vehicle_assigned','loading','departed','in_transit','arrived','pending_unload','unloading','unloaded','pending_weighing','pending_quality','pending_settlement','settled','archived']
 
 const flowNodes = computed(() => {
   const all = projects.value
-  return {
-    draft:     { label:'草稿',     icon:'📝', count: all.filter(p=>p.status==='draft').length,     active: selectedProject.value?.status==='draft',     completed: ['confirmed','in_progress','completed'].includes(selectedProject.value?.status) },
-    confirmed:  { label:'已确认',    icon:'✅', count: all.filter(p=>p.status==='confirmed').length,  active: selectedProject.value?.status==='confirmed',  completed: ['in_progress','completed'].includes(selectedProject.value?.status) },
-    in_progress:{ label:'执行中',    icon:'⚙️', count: all.filter(p=>p.status==='in_progress').length, active: selectedProject.value?.status==='in_progress', completed: ['completed'].includes(selectedProject.value?.status) },
-    completed:  { label:'已完成',    icon:'🎉', count: all.filter(p=>p.status==='completed').length,  active: selectedProject.value?.status==='completed',  completed: false },
-    cancelled:  { label:'已取消',    icon:'❌', count: all.filter(p=>p.status==='cancelled').length,  active: selectedProject.value?.status==='cancelled',  completed: false },
-  }
+  const currentIndex = statusOrder.indexOf(selectedProject.value?.status)
+  return statusOrder.map((key, index) => ({
+    key,
+    label: statusMap[key],
+    icon: index + 1,
+    count: all.filter(p => p.status === key).length,
+    active: selectedProject.value?.status === key,
+    completed: currentIndex > index,
+  }))
 })
 
 const availableActions = computed(() => {
   if (!selectedProject.value) return []
   const s = selectedProject.value.status
   const actions = {
-    draft:     [{ to:'confirmed',  label:'确认',      type:'primary' }],
-    confirmed:  [{ to:'in_progress',label:'开始执行',   type:'warning' }, { to:'cancelled', label:'取消', type:'danger' }],
-    in_progress:[{ to:'completed',  label:'完成',      type:'success' }, { to:'cancelled', label:'取消', type:'danger' }],
-    completed: [],
-    cancelled: [],
+    draft:[{ action:'submit-doc', label:'提交资料', type:'primary' }],
+    pending_doc:[{ action:'request-doc-approval', label:'提交审核', type:'primary' }],
+    pending_approval:[{ action:'approve-doc', label:'审核通过', type:'success' }, { action:'reject-doc', label:'退回补资料', type:'danger' }],
+    approved:[{ action:'request-payment', label:'进入资金流程', type:'primary' }],
+    pending_payment:[{ action:'confirm-paid', label:'确认已付款', type:'success' }],
+    paid:[{ action:'request-vehicle', label:'提交请车', type:'primary' }],
+    pending_vehicle:[{ action:'assign-vehicle', label:'确认派车', type:'primary' }],
+    vehicle_assigned:[{ action:'start-loading', label:'开始装车', type:'primary' }],
+    loading:[{ action:'depart', label:'确认发运', type:'primary' }],
+    departed:[{ action:'start-transit', label:'进入在途', type:'primary' }],
+    in_transit:[{ action:'arrive', label:'确认到站', type:'success' }],
+    arrived:[{ action:'prepare-unload', label:'准备卸货', type:'primary' }],
+    pending_unload:[{ action:'start-unload', label:'开始卸货', type:'primary' }],
+    unloading:[{ action:'finish-unload', label:'卸货完成', type:'success' }],
+    unloaded:[{ action:'confirm-weighing', label:'提交过磅确认', type:'primary' }],
+    pending_weighing:[{ action:'submit-quality', label:'提交质检', type:'primary' }],
+    pending_quality:[{ action:'finish-quality', label:'质检完成', type:'success' }],
+    pending_settlement:[{ action:'settle', label:'完成结算', type:'success' }],
+    settled:[{ action:'archive', label:'归档', type:'success' }],
   }
   return actions[s] || []
 })
 
-const history = computed(() => flowHistory.value[selectedProject.value?.id] || [])
+const history = computed(() => selectedProject.value?.status_history || [])
 
 const loadProjects = async () => {
   const { data } = await api.get('project/projects/')
@@ -115,23 +136,14 @@ const loadProjects = async () => {
 const loadFlow = async (id) => {
   if (!id) { selectedProject.value = null; return }
   selectedProject.value = projects.value.find(p => p.id === id) || null
-  // 生成模拟流转历史
-  const p = selectedProject.value
-  if (p) {
-    const h = []
-    if (p.created_at) h.push({ time: p.created_at.slice(0,16), from: '-', to: '草稿', note: '批次创建' })
-    if (['confirmed','in_progress','completed','cancelled'].includes(p.status)) h.push({ time: p.updated_at?.slice(0,16)||'', from: '草稿', to: '已确认', note: '管理员确认' })
-    if (['in_progress','completed','cancelled'].includes(p.status)) h.push({ time: p.start_date || p.updated_at?.slice(0,16)||'', from: '已确认', to: '执行中', note: '批次开始执行' })
-    if (['completed','cancelled'].includes(p.status)) h.push({ time: p.end_date || p.updated_at?.slice(0,16)||'', from: '执行中', to: p.status==='completed'?'已完成':'已取消', note: p.status==='completed'?'批次完成':'批次取消' })
-    flowHistory.value[p.id] = h
-  }
 }
 
-const doTransition = async (toStatus) => {
-  await api.patch(`project/projects/${selectedProject.value.id}/`, { status: toStatus })
-  selectedProject.value.status = toStatus
+const doTransition = async (transition) => {
+  await api.post(`project/projects/${selectedProject.value.id}/actions/${transition.action}/`, {})
+  const selectedId = selectedProject.value.id
   await loadProjects()
-  ElMessage.success(`状态已更新为：${statusMap[toStatus]}`)
+  await loadFlow(selectedId)
+  ElMessage.success(`${transition.label}成功`)
 }
 
 onMounted(loadProjects)

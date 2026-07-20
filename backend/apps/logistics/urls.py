@@ -4,6 +4,7 @@ from . import views
 
 router = DefaultRouter()
 router.register('tasks', views.TransportTaskViewSet)
+router.register('dispatch-tasks', views.TransportTaskViewSet, basename='dispatch-task')
 router.register('handling', views.HandlingRecordViewSet)
 router.register('railway', views.RailwayPlanViewSet)
 router.register('arrival', views.ArrivalPlanViewSet)

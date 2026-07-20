@@ -82,17 +82,21 @@ a { color: var(--erp-primary); text-decoration: none; }
 .metric-card__value { margin-top: 9px; color: var(--erp-navy-900); font-size: 29px; font-weight: 800; line-height: 1; }
 .metric-card__hint { margin-top: 10px; color: var(--erp-text-muted); font-size: 12px; line-height: 1.5; }
 
-.process-rail { display: grid; grid-template-columns: repeat(9, minmax(86px, 1fr)); gap: 0; overflow-x: auto; padding: 8px 2px 18px; }
-.process-stage { position: relative; min-width: 86px; color: var(--erp-text-muted); text-align: center; }
+.process-rail { display: grid; grid-template-columns: repeat(var(--process-stage-count, 9), minmax(80px, 1fr)); gap: 0; overflow-x: auto; padding: 8px 2px 18px; }
+.process-stage { position: relative; min-width: 80px; color: var(--erp-text-muted); text-align: center; }
 .process-stage::after { content: ""; position: absolute; top: 15px; left: calc(50% + 18px); right: calc(-50% + 18px); height: 2px; background: var(--erp-border-strong); }
 .process-stage:last-child::after { display: none; }
 .process-stage__marker { position: relative; z-index: 1; display: grid; place-items: center; width: 30px; height: 30px; margin: 0 auto; border: 2px solid var(--erp-border-strong); border-radius: 50%; background: #fff; font-size: 11px; font-weight: 800; }
-.process-stage__label { display: block; margin-top: 8px; font-size: 11px; white-space: nowrap; }
+.process-stage__label { display: block; margin-top: 8px; font-size: 11px; line-height: 1.35; }
 .process-stage.is-complete { color: var(--erp-success); }
 .process-stage.is-complete .process-stage__marker { border-color: var(--erp-success); background: var(--erp-success); color: #fff; }
 .process-stage.is-complete::after { background: var(--erp-success); }
 .process-stage.is-active { color: var(--erp-orange); font-weight: 800; }
 .process-stage.is-active .process-stage__marker { border-color: var(--erp-orange); box-shadow: 0 0 0 4px rgba(232,117,36,.12); }
+.process-stage.is-manual { color: var(--erp-warning); }
+.process-stage.is-manual .process-stage__marker { border-color: var(--erp-warning); background: #fff9eb; }
+.process-stage.is-blocked { color: var(--erp-danger); }
+.process-stage.is-blocked .process-stage__marker { border-color: var(--erp-danger); background: #fff4f4; }
 
 .form-section { padding: 18px 0 20px; border-bottom: 1px solid var(--erp-border); }
 .form-section:first-child { padding-top: 0; }

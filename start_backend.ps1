@@ -1,9 +1,16 @@
-$backendDir = "D:\Desktop\codex\ERPdemo\stone_erp\backend"
-$pythonExe = Join-Path $backendDir ".venv\Scripts\python.exe"
+$ErrorActionPreference = "Stop"
+
+$projectDir = $PSScriptRoot
+$backendDir = Join-Path $projectDir "backend"
+$pythonCandidates = @(
+    (Join-Path $projectDir ".venv\Scripts\python.exe"),
+    (Join-Path $backendDir ".venv\Scripts\python.exe")
+)
+$pythonExe = $pythonCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 $envFile = Join-Path $backendDir ".env"
 
-if (-not (Test-Path $pythonExe)) {
-    Write-Error "Backend Python not found: $pythonExe"
+if (-not $pythonExe) {
+    Write-Error "Backend Python virtual environment was not found. Create it with: py -3.11 -m venv .venv"
     exit 1
 }
 
@@ -15,6 +22,13 @@ if (-not (Test-Path $envFile) -and [string]::IsNullOrWhiteSpace($env:DB_PASSWORD
 Set-Location $backendDir
 
 Write-Host "==> Backend directory: $backendDir"
+Write-Host "==> Running Django system checks"
+& $pythonExe manage.py check
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Django system check failed"
+    exit $LASTEXITCODE
+}
+
 Write-Host "==> Running database migrations"
 & $pythonExe manage.py migrate
 if ($LASTEXITCODE -ne 0) {

@@ -34,20 +34,32 @@
 import { ref, onMounted } from 'vue'
 import api from '@/api/axios'
 import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 const records = ref([]), filterType = ref(''), filterStatus = ref(''), dateRange = ref([])
 const statusMap = { draft:'草稿', pending:'待审核', approved:'审核通过', in_progress:'执行中', completed:'已完成', cancelled:'已取消' }
 const statusTag = { draft:'info', pending:'warning', approved:'success', in_progress:'primary', completed:'success', cancelled:'danger' }
 const loadData = async () => {
-  const { data } = await api.get('report/contract-execution/')
-  let list = (data.results || data)
-  if (filterType.value) list = list.filter(r => r.contract_type === filterType.value)
-  if (filterStatus.value) list = list.filter(r => r.status === filterStatus.value)
-  records.value = list
+  const params = { page_size: 100 }
+  if (filterType.value) params.contract_type = filterType.value
+  if (filterStatus.value) params.status = filterStatus.value
+  if (dateRange.value?.length === 2) {
+    params.start_date = dateRange.value[0]
+    params.end_date = dateRange.value[1]
+  }
+  try {
+    records.value = await fetchAllPages(api, 'report/contract-execution/', { params })
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '合同执行报表加载失败。'))
+  }
 }
 const generate = async () => {
-  await api.post('report/contract-execution/generate/', {})
-  ElMessage.success('报表已生成')
-  loadData()
+  try {
+    await api.post('report/contract-execution/generate/', {})
+    ElMessage.success('报表已生成')
+    await loadData()
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '合同执行报表生成失败。'))
+  }
 }
 onMounted(loadData)
 </script>

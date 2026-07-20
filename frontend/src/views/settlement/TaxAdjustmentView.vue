@@ -13,7 +13,7 @@
 
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="adjustment_no" label="调整单号" width="150" />
-      <el-table-column prop="project.project_no" label="批次" width="130" />
+      <el-table-column prop="project_no" label="批次" width="130" />
       <el-table-column prop="tax_type" label="税种" width="120" />
       <el-table-column prop="adjustment_type" label="调整类型" width="100">
         <template #default="{ row }"><el-tag :type="typeTag[row.adjustment_type]">{{ typeMap[row.adjustment_type] }}</el-tag></template>
@@ -34,9 +34,14 @@
         </template>
       </el-table-column>
       <el-table-column prop="reason" label="调整原因" min-width="150" show-overflow-tooltip />
-      <el-table-column label="操作" width="140" fixed="right">
+      <el-table-column prop="status" label="状态" width="100">
+        <template #default="{ row }"><el-tag :type="statusTag[row.status]">{{ statusMap[row.status] || row.status }}</el-tag></template>
+      </el-table-column>
+      <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" @click="openEdit(row)">编辑</el-button>
+          <el-button v-if="row.status==='draft' || row.status==='rejected'" size="small" @click="openEdit(row)">编辑</el-button>
+          <el-button v-if="row.status==='draft'" size="small" type="primary" @click="doSubmit(row)">提交</el-button>
+          <el-button v-if="row.status==='pending'" size="small" type="success" @click="doApprove(row)">审批</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -59,7 +64,7 @@
           <el-col :span="8"><el-form-item label="新税率(%)"><el-input-number v-model="editing.new_tax_rate" :min="0" :precision="4" style="width:100%" /></el-form-item></el-col>
           <el-col :span="8"><el-form-item label="计税金额"><el-input-number v-model="editing.taxable_amount" :min="0" :precision="2" style="width:100%" /></el-form-item></el-col>
         </el-row>
-        <el-form-item label="税额差额"><el-input-number v-model="editing.tax_difference" :precision="2" style="width:100%" /></el-form-item>
+        <el-form-item label="税额差额"><el-input :model-value="editing.tax_difference ?? '保存后由系统计算'" disabled /></el-form-item>
         <el-form-item label="调整原因"><el-input v-model="editing.reason" type="textarea" /></el-form-item>
         <el-form-item label="备注"><el-input v-model="editing.remark" type="textarea" /></el-form-item>
       </el-form>
@@ -81,6 +86,8 @@ const dialogVisible = ref(false), editing = ref({})
 const filterType = ref('')
 const typeMap = { increase:'增税', reduction:'减税', refund:'退税' }
 const typeTag = { increase:'danger', reduction:'success', refund:'warning' }
+const statusMap = { draft:'草稿', pending:'待审批', approved:'已审批', rejected:'已驳回' }
+const statusTag = { draft:'info', pending:'warning', approved:'success', rejected:'danger' }
 
 const loadData = async () => {
   const { data } = await api.get('settlement/tax/')
@@ -93,14 +100,34 @@ const loadProjects = async () => {
   projects.value = data.results || data
 }
 const openDialog = () => { editing.value = {}; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, project: row.project?.id }; dialogVisible.value = true }
+const openEdit = (row) => { editing.value = { ...row, project: row.project }; dialogVisible.value = true }
 const submitForm = async () => {
   const id = editing.value.id
-  const method = id ? 'put' : 'post'
-  const url = id ? `settlement/tax/${id}/` : 'settlement/tax/'
-  await api[method](url, editing.value)
+  const payload = {
+    project: editing.value.project,
+    contract: editing.value.contract,
+    tax_type: editing.value.tax_type,
+    adjustment_type: editing.value.adjustment_type,
+    original_tax_rate: editing.value.original_tax_rate,
+    new_tax_rate: editing.value.new_tax_rate,
+    taxable_amount: editing.value.taxable_amount,
+    reason: editing.value.reason,
+    remark: editing.value.remark,
+  }
+  if (id) await api.post(`settlement/tax/${id}/revise/`, payload)
+  else await api.post('settlement/tax/', payload)
   dialogVisible.value = false
   ElMessage.success('保存成功')
+  loadData()
+}
+const doSubmit = async (row) => {
+  await api.post(`settlement/tax/${row.id}/submit/`)
+  ElMessage.success('已提交审批')
+  loadData()
+}
+const doApprove = async (row) => {
+  await api.post(`settlement/tax/${row.id}/approve/`)
+  ElMessage.success('审批通过')
   loadData()
 }
 

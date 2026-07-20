@@ -22,7 +22,7 @@
 
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
       <el-table-column prop="settlement_no" label="结算单号" width="150" />
-      <el-table-column prop="project.project_no" label="批次" width="130" />
+      <el-table-column prop="project_no" label="批次" width="130" />
       <el-table-column prop="settlement_type" label="类型" width="100">
         <template #default="{ row }">
           <el-tag :type="row.settlement_type==='reward'?'success':'danger'" size="small">{{ typeMap[row.settlement_type] }}</el-tag>
@@ -40,10 +40,11 @@
       <el-table-column prop="status" label="状态" width="100">
         <template #default="{ row }"><el-tag :type="statusTag[row.status]">{{ statusMap[row.status] }}</el-tag></template>
       </el-table-column>
-      <el-table-column label="操作" width="160" fixed="right">
+      <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
+          <el-button v-if="row.status==='draft'" size="small" type="primary" @click="doSubmit(row)">提交</el-button>
           <el-button v-if="row.status==='pending'" size="small" type="success" @click="doConfirm(row)">确认</el-button>
-          <el-button size="small" @click="openEdit(row)">编辑</el-button>
+          <el-button v-if="row.status==='draft'" size="small" @click="openEdit(row)">编辑</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -102,20 +103,32 @@ const loadProjects = async () => {
   const { data } = await api.get('project/projects/')
   projects.value = data.results || data
 }
-const openDialog = () => { editing.value = { status:'draft' }; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, project: row.project?.id }; dialogVisible.value = true }
+const openDialog = () => { editing.value = {}; dialogVisible.value = true }
+const openEdit = (row) => { editing.value = { ...row, project: row.project }; dialogVisible.value = true }
 const submitForm = async () => {
   const id = editing.value.id
-  const method = id ? 'put' : 'post'
-  const url = id ? `settlement/reward-penalty/${id}/` : 'settlement/reward-penalty/'
-  await api[method](url, editing.value)
+  const payload = {
+    project: editing.value.project,
+    settlement_type: editing.value.settlement_type,
+    reason: editing.value.reason,
+    amount: editing.value.amount,
+    counterparty: editing.value.counterparty,
+    remark: editing.value.remark,
+  }
+  if (id) await api.post(`settlement/reward-penalty/${id}/revise/`, payload)
+  else await api.post('settlement/reward-penalty/', payload)
   dialogVisible.value = false
   ElMessage.success('保存成功')
   loadData()
 }
 const doConfirm = async (row) => {
-  await api.patch(`settlement/reward-penalty/${row.id}/`, { status: 'confirmed', confirmed_at: new Date().toISOString() })
+  await api.post(`settlement/reward-penalty/${row.id}/confirm/`)
   ElMessage.success('已确认')
+  loadData()
+}
+const doSubmit = async (row) => {
+  await api.post(`settlement/reward-penalty/${row.id}/submit/`)
+  ElMessage.success('已提交确认')
   loadData()
 }
 

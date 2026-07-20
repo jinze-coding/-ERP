@@ -1,213 +1,74 @@
 <template>
   <div class="page-container">
-    <div class="page-header">
-      <h2>到达称重（毛重）</h2>
-      <el-button type="primary" @click="openDialog()">+ 新增毛重记录</el-button>
-    </div>
-
-    <div class="filter-row">
-      <el-select v-model="filterProject" placeholder="批次" clearable size="small" style="width:200px" @change="loadData">
-        <el-option v-for="p in projects" :key="p.id" :label="`${p.project_no} - ${p.project_name}`" :value="p.id" />
-      </el-select>
-      <el-input v-model="keyword" placeholder="过磅单号/车牌号" size="small" style="width:200px" @change="loadData" clearable />
-    </div>
-
-    <!-- 统计：本次净重汇总 -->
-    <el-row :gutter="12" style="margin-bottom:16px">
-      <el-col :span="4"><div class="stat-card"><div class="stat-num">{{ stats.totalTrips }}</div><div class="stat-label">运输趟次</div></div></el-col>
-      <el-col :span="4"><div class="stat-card success"><div class="stat-num">{{ stats.totalNet }}</div><div class="stat-label">净重合计(吨)</div></div></el-col>
-      <el-col :span="4"><div class="stat-card info"><div class="stat-num">{{ stats.avgNet }}</div><div class="stat-label">平均净重(吨)</div></div></el-col>
+    <div class="page-header"><h2>到达称重（毛重）</h2></div>
+    <el-row :gutter="12" class="stats">
+      <el-col :span="6"><div class="stat-card"><strong>{{ completedTrips.length }}</strong><span>已完成趟次</span></div></el-col>
+      <el-col :span="6"><div class="stat-card"><strong>{{ totalNet }}</strong><span>净重合计(吨)</span></div></el-col>
     </el-row>
-
-    <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
-      <el-table-column prop="weighing_no" label="过磅单号" width="150" />
-      <el-table-column prop="project.project_no" label="批次" width="130" />
-      <el-table-column prop="vehicle.plate_no" label="车牌号" width="110" />
-      <el-table-column prop="weighing_type" label="类型" width="130">
-        <template #default="{ row }"><el-tag :type="row.weighing_type==='gross_loaded'?'warning':'success'" size="small">{{ typeMap[row.weighing_type] }}</el-tag></template>
-      </el-table-column>
-      <el-table-column prop="weight" label="毛重(吨)" width="100" align="right">
-        <template #default="{ row }"><b>{{ row.weight }}</b></template>
-      </el-table-column>
-      <el-table-column label="关联皮重" width="130">
-        <template #default="{ row }">
-          <span v-if="row.trip_id">{{ row.trip_id.tare_weight || '-' }}</span>
-          <span v-else>-</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="净重(吨)" width="100" align="right">
-        <template #default="{ row }">
-          <span v-if="row.net_weight" style="color:#67C23A;font-weight:bold">{{ row.net_weight }}</span>
-          <span v-else style="color:#E6A23C">待算</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="site.name" label="过磅站点" width="120" />
-      <el-table-column prop="weighing_time" label="过磅时间" width="160" />
-      <el-table-column label="操作" width="140" fixed="right">
-        <template #default="{ row }">
-          <el-button size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button size="small" type="warning" @click="calcNet(row)">算净重</el-button>
+    <el-table :data="trips" stripe border row-key="id">
+      <el-table-column prop="trip_no" label="行程编号" width="190" />
+      <el-table-column prop="project_no" label="批次" width="150" />
+      <el-table-column prop="vehicle_plate" label="车牌号" width="120" />
+      <el-table-column label="皮重" width="100" align="right"><template #default="{row}">{{ recordOf(row, 'tare')?.weight || '-' }}</template></el-table-column>
+      <el-table-column label="毛重" width="100" align="right"><template #default="{row}">{{ grossRecord(row)?.weight || '-' }}</template></el-table-column>
+      <el-table-column prop="net_weight" label="净重" width="100" align="right" />
+      <el-table-column prop="status" label="状态" width="120"><template #default="{row}"><el-tag>{{ statusMap[row.status] || row.status }}</el-tag></template></el-table-column>
+      <el-table-column label="操作" min-width="200" fixed="right">
+        <template #default="{row}">
+          <el-button v-if="row.status==='depart_weighed'" size="small" type="primary" @click="openArrival(row)">登记毛重</el-button>
+          <el-button v-if="['arrival_weighed','reweighed'].includes(row.status)" size="small" type="success" @click="complete(row)">确认完成</el-button>
         </template>
       </el-table-column>
     </el-table>
 
-    <!-- 算净重的弹窗 -->
-    <el-dialog v-model="calcDialogVisible" title="计算净重" width="480px">
-      <el-alert type="info" :closable="false" style="margin-bottom:12px">
-        选择对应的皮重记录，系统自动计算：<b>净重 = 毛重 - 皮重</b>
-      </el-alert>
-      <el-form label-width="100px">
-        <el-form-item label="当前毛重">{{ calcTarget?.weight }} 吨</el-form-item>
-        <el-form-item label="关联皮重">
-          <el-select v-model="calcForm.tare_record" placeholder="选择皮重记录" style="width:100%">
-            <el-option v-for="t in tareRecords" :key="t.id" :label="`${t.weighing_no} - ${t.vehicle?.plate_no} - ${t.weight}吨`" :value="t.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="毛重站点">
-          <el-select v-model="calcForm.gross_site" value-key="id" style="width:100%">
-            <el-option v-for="s in sites" :key="s.id" :label="s.name" :value="s.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="备注"><el-input v-model="calcForm.remark" type="textarea" /></el-form-item>
+    <el-dialog v-model="dialogVisible" title="登记到达毛重" width="460px">
+      <el-form :model="form" label-width="100px">
+        <el-form-item label="行程">{{ target?.trip_no }} / {{ target?.vehicle_plate }}</el-form-item>
+        <el-form-item label="毛重(吨)"><el-input-number v-model="form.weight" :min="0.001" :precision="3" style="width:100%" /></el-form-item>
+        <el-form-item label="过磅站点"><el-select v-model="form.site" clearable style="width:100%"><el-option v-for="s in sites" :key="s.id" :label="s.name" :value="s.id" /></el-select></el-form-item>
       </el-form>
-      <template #footer>
-        <el-button @click="calcDialogVisible=false">取消</el-button>
-        <el-button type="primary" @click="submitCalc">确认净重</el-button>
-      </template>
+      <template #footer><el-button @click="dialogVisible=false">取消</el-button><el-button type="primary" @click="submitArrival">确认登记</el-button></template>
     </el-dialog>
-
-    <FormDrawer v-model="dialogVisible" :title="editing.id?'编辑记录':'新增毛重记录'" size="520px" :dirty="dialogVisible" :show-draft="false" submit-text="保存并算净重" @submit="submit">
-      <el-form :model="editing" label-width="100px">
-        <el-form-item label="批次">
-          <el-select v-model="editing.project" value-key="id" style="width:100%" filterable>
-            <el-option v-for="p in projects" :key="p.id" :label="`${p.project_no} - ${p.project_name}`" :value="p.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="车辆">
-          <el-select v-model="editing.vehicle" value-key="id" style="width:100%" filterable>
-            <el-option v-for="v in vehicles" :key="v.id" :label="v.plate_no" :value="v.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="过磅类型">
-          <el-select v-model="editing.weighing_type" style="width:100%">
-            <el-option v-for="(v,k) in typeMap" :key="k" :label="v" :value="k" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="过磅单号"><el-input v-model="editing.weighing_no" :disabled="!!editing.id" /></el-form-item>
-        <el-form-item label="过磅站点">
-          <el-select v-model="editing.site" value-key="id" style="width:100%">
-            <el-option v-for="s in sites" :key="s.id" :label="s.name" :value="s.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="毛重(吨)"><el-input-number v-model="editing.weight" :min="0" :precision="3" style="width:100%" /></el-form-item>
-        <el-form-item label="过磅时间"><el-date-picker v-model="editing.weighing_time" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" /></el-form-item>
-        <el-form-item label="操作员"><el-input model-value="由当前登录用户自动记录" disabled /></el-form-item>
-        <el-form-item label="备注"><el-input v-model="editing.remark" type="textarea" /></el-form-item>
-      </el-form>
-    </FormDrawer>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import api from '@/api/axios'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import FormDrawer from '@/components/FormDrawer.vue'
+import api from '@/api/axios'
+import { transportContextParams } from '@/utils/transportContext'
 
-const records = ref([]), projects = ref([]), vehicles = ref([]), sites = ref([]), tareRecords = ref([])
-const dialogVisible = ref(false), calcDialogVisible = ref(false)
-const editing = ref({}), calcTarget = ref(null), calcForm = ref({})
-const filterProject = ref(''), keyword = ref('')
-const typeMap = { gross_loaded:'毛重（装货后）', gross_arrived:'毛重（到货后）' }
-
-const stats = computed(() => {
-  const withNet = records.value.filter(r => r.net_weight)
-  const total = withNet.reduce((s, r) => s + Number(r.net_weight || 0), 0)
-  return {
-    totalTrips: withNet.length,
-    totalNet: total.toFixed(3),
-    avgNet: withNet.length ? (total / withNet.length).toFixed(3) : '0',
-  }
-})
-
+const route = useRoute()
+const trips = ref([]), sites = ref([]), dialogVisible = ref(false), target = ref(null), form = ref({})
+const statusMap = { pending_depart:'待出发称重', depart_weighed:'待到达称重', arrival_weighed:'已登记毛重', pending_reweigh:'待复磅', reweighed:'已复磅', diff_pending:'差异待处理', completed:'已完成' }
+const recordOf = (trip, type) => (trip.records || []).find((record) => record.weighing_type === type && !record.is_reweigh)
+const grossRecord = (trip) => (trip.records || []).filter((record) => record.weighing_type !== 'tare').at(-1)
+const completedTrips = computed(() => trips.value.filter((trip) => trip.status === 'completed'))
+const totalNet = computed(() => completedTrips.value.reduce((sum, trip) => sum + Number(trip.net_weight || 0), 0).toFixed(3))
 const loadData = async () => {
-  const { data } = await api.get('weighing/records/')
-  let list = (data.results || data).filter(r => r.weighing_type !== 'tare')
-  if (filterProject.value) list = list.filter(r => r.project?.id === filterProject.value)
-  if (keyword.value) list = list.filter(r => (r.weighing_no||'').includes(keyword.value) || (r.vehicle?.plate_no||'').includes(keyword.value))
-  records.value = list
+  const { data } = await api.get('weighing/trips/', {
+    params: { ...transportContextParams(route.query), page_size: 200 },
+  })
+  trips.value = data.results || data
 }
-const loadProjects = async () => {
-  const { data } = await api.get('project/projects/')
-  projects.value = data.results || data
-}
-const loadVehicles = async () => {
-  const { data } = await api.get('partner/vehicles/')
-  vehicles.value = data.results || data
-}
-const loadSites = async () => {
-  const { data } = await api.get('partner/sites/')
-  sites.value = data.results || data
-}
-const loadTareRecords = async () => {
-  const { data } = await api.get('weighing/records/')
-  tareRecords.value = (data.results || data).filter(r => r.weighing_type === 'tare')
-}
-const openDialog = () => {
-  editing.value = { weighing_type: 'gross_arrived', weighing_time: new Date().toISOString().slice(0,19).replace('T',' ') }
-  dialogVisible.value = true
-}
-const openEdit = (row) => { editing.value = { ...row, vehicle: row.vehicle?.id, site: row.site?.id, project: row.project?.id }; dialogVisible.value = true }
-const submit = async () => {
-  const payload = { ...editing.value }
-  delete payload.operator
-  const id = payload.id
-  const method = id ? 'put' : 'post'
-  const url = id ? `weighing/records/${id}/` : 'weighing/records/'
-  await api[method](url, payload)
+const loadSites = async () => { const { data } = await api.get('partner/sites/', { params: { page_size: 200 } }); sites.value = data.results || data }
+const openArrival = (trip) => { target.value = trip; form.value = {}; dialogVisible.value = true }
+const submitArrival = async () => {
+  if (!form.value.weight) return ElMessage.warning('请输入有效毛重')
+  await api.post(`weighing/trips/${target.value.id}/arrive-weigh/`, { weight: form.value.weight, site: form.value.site || null })
   dialogVisible.value = false
-  ElMessage.success('保存成功')
+  ElMessage.success('毛重与净重已由系统登记')
   loadData()
 }
-const calcNet = async (row) => {
-  calcTarget.value = row
-  calcForm.value = {}
-  await loadTareRecords()
-  calcDialogVisible.value = true
-}
-const submitCalc = async () => {
-  if (!calcForm.value.tare_record) { ElMessage.warning('请选择皮重记录'); return }
-  const tare = tareRecords.value.find(t => t.id === calcForm.value.tare_record)
-  if (!tare) return
-  const net = (Number(calcTarget.value.weight) - Number(tare.weight)).toFixed(3)
-  // 创建或更新关联的 trip
-  const tripPayload = {
-    trip_no: `TRIP-${calcTarget.value.weighing_no}`,
-    project: calcTarget.value.project?.id,
-    vehicle: calcTarget.value.vehicle?.id,
-    status: 'completed',
-    tare_record: tare.id,
-    gross_record: calcTarget.value.id,
-    net_weight: net,
-    tare_site: tare.site?.id,
-    gross_site: calcForm.value.gross_site || undefined,
-    remark: calcForm.value.remark,
-  }
-  await api.post('weighing/trips/', tripPayload)
-  calcDialogVisible.value = false
-  ElMessage.success(`净重计算完成：${calcTarget.value.weight} - ${tare.weight} = ${net} 吨`)
-  loadData()
-}
-
-onMounted(() => { loadData(); loadProjects(); loadVehicles(); loadSites() })
+const complete = async (trip) => { await api.post(`weighing/trips/${trip.id}/complete/`); ElMessage.success('称重行程已完成'); loadData() }
+onMounted(() => { loadData(); loadSites() })
+watch(
+  () => [route.query.task, route.query.project, route.query.train_group],
+  loadData,
+)
 </script>
 
 <style scoped>
-.page-container { padding: 16px; }
-.page-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px }
-.page-header h2 { margin:0 }
-.filter-row { display:flex; gap:10px; align-items:center; margin-bottom:8px }
-.stat-card { background:#f8f9fb; border-radius:8px; padding:14px 10px; text-align:center }
-.stat-card.success { background:#f0f9eb; } .stat-card.info { background:#f4f4f5; }
-.stat-num { font-size:24px; font-weight:bold } .stat-label { font-size:12px; color:#888; margin-top:4px }
+.page-container { padding:16px }.page-header { margin-bottom:14px }.page-header h2 { margin:0 }.stats { margin-bottom:14px }.stat-card { padding:14px;background:#f5f7fa;border-radius:8px;display:flex;flex-direction:column;text-align:center }.stat-card strong { font-size:24px }.stat-card span { color:#888;font-size:12px }
 </style>

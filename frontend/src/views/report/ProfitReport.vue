@@ -27,6 +27,8 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 const records = ref([])
 const stats = computed(() => ({
   totalSales: (records.value.reduce((s,r) => s+Number(r.sales_amount||0), 0)/10000).toFixed(1),
@@ -35,8 +37,11 @@ const stats = computed(() => ({
   avgRate: records.value.length ? (records.value.reduce((s,r) => s+Number(r.profit_rate||0), 0)/records.value.length).toFixed(2) : '0.00',
 }))
 const loadData = async () => {
-  const { data } = await api.get('report/profit-analysis/')
-  records.value = (data.results || data)
+  try {
+    records.value = await fetchAllPages(api, 'report/profit-analysis/', { params: { page_size: 100 } })
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '利润分析报表加载失败。'))
+  }
 }
 onMounted(loadData)
 </script>

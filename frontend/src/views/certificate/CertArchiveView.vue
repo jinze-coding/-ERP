@@ -1,130 +1,135 @@
 <template>
-  <div class="page-container">
-    <div class="page-header">
-      <h2>单证归档</h2>
-    </div>
-    <div class="filter-row">
-      <el-select v-model="filterProject" placeholder="批次" clearable size="small" style="width:200px" @change="loadData">
-        <el-option v-for="p in projects" :key="p.id" :label="`${p.project_no} - ${p.project_name}`" :value="p.id" />
-      </el-select>
-      <el-select v-model="filterType" placeholder="证书类型" clearable size="small" style="width:150px" @change="loadData">
-        <el-option v-for="(v,k) in certTypeMap" :key="k" :label="v" :value="k" />
-      </el-select>
-      <el-input v-model="keyword" placeholder="证书编号/归档位置" size="small" style="width:180px" @change="loadData" clearable />
-    </div>
+  <div class="standard-page">
+    <PageHeader eyebrow="DOCUMENT ARCHIVE" title="归档与效期收尾" description="将审核通过的资料完成归档，同时监控即将到期和已过期记录；归档后仍视为流程已通过。" />
+    <DocumentSubnav />
 
-    <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
-      <el-table-column prop="project.project_no" label="批次" width="130" />
-      <el-table-column prop="cert_type" label="证书类型" width="130">
-        <template #default="{ row }"><el-tag size="small">{{ certTypeMap[row.cert_type] || row.cert_type }}</el-tag></template>
-      </el-table-column>
-      <el-table-column prop="certificate_no" label="证书编号" width="150" />
-      <el-table-column prop="issuer" label="发证机构" min-width="150" />
-      <el-table-column prop="issue_date" label="发证日期" width="110" />
-      <el-table-column prop="expire_date" label="到期日期" width="110" :class-name="isExpiringClass">
-        <template #default="{ row }">
-          <span :style="{ color: isExpiring(row) ? '#F56C6C' : 'inherit' }">{{ row.expire_date }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="archive_location" label="归档位置" width="150" show-overflow-tooltip />
-      <el-table-column prop="status" label="状态" width="100">
-        <template #default="{ row }">
-          <el-tag :type="row.status==='archived'?'success':'warning'" size="small">{{ row.status==='archived'?'已归档': statusMap[row.status] }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
-        <template #default="{ row }">
-          <el-button v-if="row.status==='approved'" size="small" type="primary" @click="openArchive(row)">归档</el-button>
-          <el-button size="small" @click="openDetail(row)">详情</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <section class="metric-grid archive-metrics">
+      <MetricCard label="待归档" :value="summary.by_status?.approved || 0" tone="warning" hint="已审核通过" />
+      <MetricCard label="已归档" :value="summary.by_status?.archived || 0" tone="success" hint="流程已收尾" />
+      <MetricCard label="30天内到期" :value="summary.expiring" tone="warning" hint="建议提前核对" />
+      <MetricCard label="已过期" :value="summary.expired" tone="danger" hint="需更新或人工确认" />
+    </section>
 
-    <!-- 归档弹窗 -->
-    <el-dialog v-model="archiveDialogVisible" title="归档证书" width="480px">
-      <el-form label-width="110px">
-        <el-form-item label="证书">{{ certTypeMap[archiveTarget?.cert_type] }} - {{ archiveTarget?.certificate_no }}</el-form-item>
-        <el-form-item label="归档位置"><el-input v-model="archiveForm.archive_location" placeholder="如：档案室A区-03-05" /></el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="archiveDialogVisible=false">取消</el-button>
-        <el-button type="primary" @click="submitArchive">确认归档</el-button>
-      </template>
+    <section class="erp-panel archive-panel">
+      <el-tabs v-model="queue" @tab-change="changeQueue">
+        <el-tab-pane label="待归档" name="pending_archive" /><el-tab-pane label="已归档" name="archived" />
+        <el-tab-pane label="即将到期" name="expiring" /><el-tab-pane label="已过期" name="expired" />
+      </el-tabs>
+      <div class="archive-filters">
+        <el-input v-model="filters.search" clearable placeholder="批次/编号/机构/归档位置" @keyup.enter="applyFilters(true)" />
+        <el-select v-model="filters.project" clearable filterable placeholder="全部批次"><el-option v-for="item in projects" :key="item.id" :label="`${item.project_no} - ${item.project_name}`" :value="item.id" /></el-select>
+        <el-select v-model="filters.certType" clearable placeholder="全部类型"><el-option v-for="item in certificateTypeOptions" :key="item.value" :label="item.label" :value="item.value" /></el-select>
+        <el-button type="primary" @click="applyFilters(true)">查询</el-button><el-button @click="resetFilters">重置</el-button>
+      </div>
+    </section>
+
+    <section v-if="errorMessage" class="error-panel"><span>{{ errorMessage }}</span><el-button link type="danger" @click="loadData">重试</el-button></section>
+    <section class="erp-panel table-panel">
+      <el-table :data="records" stripe row-key="id" v-loading="loading">
+        <el-table-column label="批次" min-width="210" fixed="left"><template #default="{ row }"><strong>{{ row.project_no }}</strong><div class="cell-secondary">{{ row.project_name }}</div></template></el-table-column>
+        <el-table-column label="资料类型" width="150"><template #default="{ row }">{{ row.cert_type_label }}<div class="cell-secondary">{{ row.is_required ? '必传' : '选填' }}</div></template></el-table-column>
+        <el-table-column label="资料编号" min-width="160" prop="certificate_no" />
+        <el-table-column label="文件" min-width="170"><template #default="{ row }"><el-button v-if="row.file_url" link type="primary" @click="openFile(row)">{{ row.file_name || '查看文件' }}</el-button><span v-else>-</span></template></el-table-column>
+        <el-table-column label="效期至" width="125"><template #default="{ row }"><span :class="{ 'danger-text': row.is_expired, 'warning-text': row.is_expiring }">{{ row.expire_date || '长期/未填' }}</span></template></el-table-column>
+        <el-table-column label="审核" min-width="170"><template #default="{ row }"><span>{{ row.reviewer || '-' }}</span><div class="cell-secondary">{{ formatDateTime(row.reviewed_at) }}</div></template></el-table-column>
+        <el-table-column label="归档信息" min-width="190"><template #default="{ row }"><span>{{ row.archive_location || '尚未填写归档位置' }}</span><div class="cell-secondary">{{ formatDateTime(row.archived_at) }}</div></template></el-table-column>
+        <el-table-column label="状态" width="115"><template #default="{ row }"><StatusTag :value="row.status" :label="row.status_label" /></template></el-table-column>
+        <el-table-column label="操作" width="180" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openDetail(row)">详情</el-button><el-button v-if="canArchive(row)" link type="success" @click="openArchive(row)">归档</el-button></template></el-table-column>
+        <template #empty><div class="empty-state">当前队列没有资料</div></template>
+      </el-table>
+      <div class="pagination-row"><el-pagination v-model:current-page="filters.page" v-model:page-size="filters.pageSize" :total="total" :page-sizes="[20,50,100]" layout="total, sizes, prev, pager, next, jumper" @current-change="applyFilters(false)" @size-change="handlePageSize" /></div>
+    </section>
+
+    <el-dialog v-model="archiveVisible" title="确认单证归档" width="500px">
+      <el-alert type="info" :closable="false" title="归档后记录不可再普通修改，但仍作为已审核资料参与下游现有规则检查。" />
+      <el-descriptions :column="1" border class="dialog-summary"><el-descriptions-item label="批次">{{ archiveTarget?.project_no }}</el-descriptions-item><el-descriptions-item label="资料">{{ archiveTarget?.cert_type_label }} · {{ archiveTarget?.certificate_no || '未填编号' }}</el-descriptions-item></el-descriptions>
+      <el-form label-position="top"><el-form-item label="归档位置（可选）" :error="archiveError"><el-input v-model="archiveLocation" placeholder="例：电子档案/报关/2026 或 A区-03-05" /></el-form-item></el-form>
+      <template #footer><el-button @click="archiveVisible = false">取消</el-button><el-button type="primary" :loading="saving" @click="submitArchive">确认归档</el-button></template>
     </el-dialog>
 
-    <!-- 详情 -->
-    <el-dialog v-model="detailVisible" title="单证详情" width="560px">
-      <el-descriptions :column="2" border v-if="detail">
-        <el-descriptions-item label="批次">{{ detail.project?.project_no }}</el-descriptions-item>
-        <el-descriptions-item label="证书类型">{{ certTypeMap[detail.cert_type] }}</el-descriptions-item>
-        <el-descriptions-item label="证书编号">{{ detail.certificate_no }}</el-descriptions-item>
-        <el-descriptions-item label="发证机构">{{ detail.issuer }}</el-descriptions-item>
-        <el-descriptions-item label="发证日期">{{ detail.issue_date }}</el-descriptions-item>
-        <el-descriptions-item label="到期日期">{{ detail.expire_date }}</el-descriptions-item>
-        <el-descriptions-item label="文件路径" :span="2">{{ detail.file_path || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="审核备注">{{ detail.review_remark || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="归档位置">{{ detail.archive_location || '-' }}</el-descriptions-item>
-      </el-descriptions>
-    </el-dialog>
+    <el-drawer v-model="detailVisible" title="归档详情" size="min(680px, 92vw)">
+      <div v-if="detail" class="detail-content">
+        <el-alert v-if="detail.record.is_expired" type="error" :closable="false" title="该资料已过期，请核对是否需新建更新记录。" />
+        <el-descriptions :column="2" border>
+          <el-descriptions-item label="批次">{{ detail.project.project_no }}</el-descriptions-item><el-descriptions-item label="类型">{{ detail.record.cert_type_label }}</el-descriptions-item>
+          <el-descriptions-item label="资料编号">{{ detail.record.certificate_no || '-' }}</el-descriptions-item><el-descriptions-item label="状态">{{ detail.record.status_label }}</el-descriptions-item>
+          <el-descriptions-item label="归档位置">{{ detail.record.archive_location || '-' }}</el-descriptions-item><el-descriptions-item label="归档时间">{{ formatDateTime(detail.record.archived_at) }}</el-descriptions-item>
+          <el-descriptions-item label="文件" :span="2"><el-button v-if="detail.record.file_url" link type="primary" @click="openFile(detail.record)">{{ detail.record.file_name || '查看文件' }}</el-button><span v-else>-</span></el-descriptions-item>
+        </el-descriptions>
+        <el-timeline v-if="detail.record.history?.length"><el-timeline-item v-for="(item,index) in [...detail.record.history].reverse()" :key="index" :timestamp="formatDateTime(item.time)"><strong>{{ item.action }}</strong> · {{ item.operator || '系统' }}<p>{{ item.remark || '无备注' }}</p></el-timeline-item></el-timeline>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
-import api from '@/api/axios'
+import { computed, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import api from '@/api/axios'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
+import { useSessionStore } from '@/stores/session'
+import { buildCertificateQuery, certificateActionErrorMessage, certificateTypeOptions, readCertificateQuery } from '@/config/certificate'
+import DocumentSubnav from '@/components/DocumentSubnav.vue'
+import MetricCard from '@/components/MetricCard.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import StatusTag from '@/components/StatusTag.vue'
 
-const records = ref([]), projects = ref([])
-const archiveDialogVisible = ref(false), detailVisible = ref(false)
-const archiveTarget = ref(null), detail = ref(null)
-const archiveForm = ref({ archive_location: '' })
-const filterProject = ref(''), filterType = ref(''), keyword = ref('')
-const certTypeMap = { quality:'质检证书', physical:'物理性能证书', radiation:'放射等级证书', origin:'产地证书', commercial:'商业发票', packing:'装箱单', customs:'报关单', insurance:'保险单', other:'其他' }
-const statusMap = { pending:'待上传', uploaded:'已上传', reviewing:'审核中', approved:'已通过', rejected:'已驳回', archived:'已归档', expired:'已过期' }
+const route = useRoute(), router = useRouter(), session = useSessionStore()
+const filters = reactive(readCertificateQuery(route.query)), queue = ref('pending_archive')
+const records = ref([]), projects = ref([]), total = ref(0), loading = ref(false), errorMessage = ref('')
+const summary = reactive({ by_status: {}, expiring: 0, expired: 0 })
+const archiveVisible = ref(false), archiveTarget = ref(null), archiveLocation = ref(''), archiveError = ref(''), saving = ref(false)
+const detailVisible = ref(false), detail = ref(null)
+let openedFocus = null
 
-const isExpiring = (row) => {
-  if (!row.expire_date) return false
-  const days = (new Date(row.expire_date) - new Date()) / 86400000
-  return days <= 30 && days > 0
+const applyQueue = () => {
+  if (queue.value === 'pending_archive') { filters.status = 'approved'; filters.expiry = '' }
+  else if (queue.value === 'archived') { filters.status = 'archived'; filters.expiry = '' }
+  else { filters.status = 'ready'; filters.expiry = queue.value }
 }
-const isExpiringClass = (params) => isExpiring(params.row) ? 'expiring-cell' : ''
-
+const params = (includeStatus = true) => {
+  const result = buildCertificateQuery(filters); delete result.focus
+  if (result.expiry === 'expired') result.expired = 'true'
+  if (result.expiry === 'expiring') result.expiring_days = '30'
+  delete result.expiry
+  if (!includeStatus) { delete result.status; delete result.page; delete result.page_size }
+  return result
+}
+const loadOptions = async () => { try { projects.value = await fetchAllPages(api, '/certificate/records/project-options/', { params: { page_size: 100 } }) } catch (error) { errorMessage.value = apiErrorMessage(error, '批次选项加载失败。') } }
 const loadData = async () => {
-  const params = new URLSearchParams()
-  if (filterProject.value) params.append('project', filterProject.value)
-  const url = 'certificate/records/' + (params.toString() ? '?' + params.toString() : '')
-  const { data } = await api.get(url)
-  let list = data.results || data
-  if (filterType.value) list = list.filter(r => r.cert_type === filterType.value)
-  if (keyword.value) list = list.filter(r => (r.certificate_no||'').includes(keyword.value) || (r.archive_location||'').includes(keyword.value))
-  records.value = list
+  loading.value = true; errorMessage.value = ''
+  try {
+    const [listResponse, summaryResponse] = await Promise.all([api.get('/certificate/records/', { params: params(true) }), api.get('/certificate/records/summary/', { params: params(false) })])
+    records.value = listResponse.data.results || listResponse.data; total.value = listResponse.data.count ?? records.value.length; Object.assign(summary, summaryResponse.data)
+    if (filters.focus && filters.focus !== openedFocus) { openedFocus = filters.focus; await openDetail({ id: filters.focus }) }
+  } catch (error) { records.value = []; total.value = 0; errorMessage.value = apiErrorMessage(error, '归档台账加载失败。') }
+  finally { loading.value = false }
 }
-const loadProjects = async () => {
-  const { data } = await api.get('project/projects/')
-  projects.value = data.results || data
-}
-const openArchive = (row) => { archiveTarget.value = row; archiveForm.value = { archive_location: row.archive_location || '' }; archiveDialogVisible.value = true }
+const routeSignature = computed(() => JSON.stringify(route.query))
+watch(routeSignature, async () => {
+  Object.assign(filters, readCertificateQuery(route.query))
+  queue.value = filters.expiry === 'expired' ? 'expired' : filters.expiry === 'expiring' ? 'expiring' : filters.status === 'archived' ? 'archived' : 'pending_archive'
+  applyQueue(); await loadData()
+}, { immediate: true })
+loadOptions()
+const applyFilters = async (resetPage = false) => { if (resetPage) filters.page = 1; applyQueue(); await router.push({ path: '/document/archive', query: buildCertificateQuery(filters) }) }
+const changeQueue = () => applyFilters(true)
+const resetFilters = () => { Object.assign(filters, readCertificateQuery({ page_size: '20' })); applyQueue(); applyFilters(true) }
+const handlePageSize = () => { filters.page = 1; applyFilters(false) }
+const canArchive = (row) => session.hasPerm('certificate.change_certificaterecord') && row.allowed_actions?.includes('archive')
+const openFile = (row) => row.file_url && window.open(row.file_url, '_blank', 'noopener,noreferrer')
+const openArchive = (row) => { archiveTarget.value = row; archiveLocation.value = row.archive_location || ''; archiveError.value = ''; archiveVisible.value = true }
 const submitArchive = async () => {
-  await api.patch(`certificate/records/${archiveTarget.value.id}/`, {
-    status: 'archived',
-    archived_at: new Date().toISOString(),
-    archive_location: archiveForm.value.archive_location,
-  })
-  archiveDialogVisible.value = false
-  ElMessage.success('归档成功')
-  loadData()
+  saving.value = true; archiveError.value = ''
+  try { await api.post(`/certificate/records/${archiveTarget.value.id}/archive/`, { archive_location: archiveLocation.value.trim() }); archiveVisible.value = false; ElMessage.success('归档完成'); await loadData() }
+  catch (error) { archiveError.value = certificateActionErrorMessage(error, '归档失败。') }
+  finally { saving.value = false }
 }
-const openDetail = async (row) => {
-  const { data } = await api.get(`certificate/records/${row.id}/`)
-  detail.value = data; detailVisible.value = true
-}
-
-onMounted(() => { loadData(); loadProjects() })
+const openDetail = async (row) => { detailVisible.value = true; try { const { data } = await api.get(`/certificate/records/${row.id}/workbench/`); detail.value = data } catch (error) { ElMessage.error(apiErrorMessage(error, '详情加载失败。')) } }
+const formatDateTime = (value) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-'
 </script>
 
 <style scoped>
-.page-container { padding: 16px; }
-.page-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px }
-.page-header h2 { margin:0 }
-.filter-row { display:flex; gap:10px; align-items:center; margin-bottom:8px }
+.standard-page{width:100%;max-width:none;margin:0}.archive-metrics{margin-bottom:14px}.archive-panel{padding:0 16px 14px}.archive-filters{display:grid;grid-template-columns:minmax(250px,1fr) minmax(210px,1fr) 170px auto auto;gap:10px}.table-panel{margin-top:14px;padding:0;overflow:hidden}.pagination-row{display:flex;justify-content:flex-end;padding:14px 16px;border-top:1px solid var(--erp-border)}.cell-secondary{margin-top:4px;color:var(--erp-text-muted);font-size:12px}.danger-text{color:var(--erp-danger);font-weight:700}.warning-text{color:var(--erp-warning);font-weight:700}.error-panel{display:flex;justify-content:space-between;align-items:center;margin:12px 0}.dialog-summary{margin:14px 0}.detail-content{display:flex;flex-direction:column;gap:18px}.detail-content :deep(.el-timeline-item__content p){margin:5px 0;color:var(--erp-text-muted)}@media(max-width:1180px){.archive-filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>

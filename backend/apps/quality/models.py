@@ -13,6 +13,10 @@ class InspectionRequest(models.Model):
     request_no = models.CharField('申请单号', max_length=50, unique=True)
     project = models.ForeignKey(Project, verbose_name='批次', on_delete=models.PROTECT,
         related_name='inspection_requests', null=True, blank=True)
+    train_group = models.ForeignKey(
+        'project.TrainGroup', verbose_name='列车组', on_delete=models.PROTECT,
+        related_name='inspection_requests', null=True, blank=True,
+    )
     request_type = models.CharField('申请类型', max_length=20, choices=REQUEST_TYPE, default='quality')
     sample_count = models.IntegerField('样品数量', null=True, blank=True)
     sample_description = models.CharField('样品描述', max_length=500, blank=True)

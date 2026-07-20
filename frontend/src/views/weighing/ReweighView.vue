@@ -1,130 +1,71 @@
 <template>
   <div class="page-container">
-    <div class="page-header">
-      <h2>复磅记录</h2>
-      <el-button type="warning" @click="openDialog()">+ 新增复磅</el-button>
-    </div>
-
-    <el-alert type="info" :closable="false" style="margin-bottom:16px">
-      复磅用于对称重结果有异议时重新过磅。复磅记录会关联原始记录，方便对比差异。
-    </el-alert>
-
-    <div class="filter-row">
-      <el-select v-model="filterProject" placeholder="批次" clearable size="small" style="width:200px" @change="loadData">
-        <el-option v-for="p in projects" :key="p.id" :label="`${p.project_no} - ${p.project_name}`" :value="p.id" />
-      </el-select>
-      <el-input v-model="keyword" placeholder="原记录编号" size="small" style="width:200px" @change="loadData" clearable />
-    </div>
-
-    <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
-      <el-table-column prop="weighing_no" label="复磅单号" width="150" />
-      <el-table-column prop="project.project_no" label="批次" width="130" />
-      <el-table-column prop="vehicle.plate_no" label="车牌号" width="110" />
-      <el-table-column prop="weight" label="复磅重量(吨)" width="120" align="right">
-        <template #default="{ row }"><b>{{ row.weight }}</b></template>
-      </el-table-column>
-      <el-table-column prop="weighing_time" label="复磅时间" width="160" />
-      <el-table-column prop="is_reweigh" label="复磅" width="80">
-        <template #default="{ row }"><el-tag size="small" type="warning">复磅</el-tag></template>
-      </el-table-column>
-      <el-table-column label="与原记录差" width="130" align="right">
-        <template #default="{ row }">
-          <span v-if="row.original_record" :style="{ color: Math.abs(row.weight - row.original_record.weight) < 0.01 ? '#67C23A' : '#F56C6C' }">
-            {{ (row.weight - row.original_record.weight) > 0 ? '+' : '' }}{{ (row.weight - row.original_record.weight).toFixed(3) }}
-          </span>
-          <span v-else>-</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="operator" label="操作员" width="100" />
-      <el-table-column prop="remark" label="备注" min-width="150" show-overflow-tooltip />
-      <el-table-column label="操作" width="140" fixed="right">
-        <template #default="{ row }">
-          <el-button size="small" @click="openEdit(row)">编辑</el-button>
+    <div class="page-header"><h2>复磅处理</h2></div>
+    <el-alert type="info" :closable="false" title="先对已登记毛重的行程发起复磅，再通过复磅动作录入新毛重；原始记录保持不可修改。" />
+    <el-table :data="eligibleTrips" stripe border row-key="id" style="margin-top:14px">
+      <el-table-column prop="trip_no" label="行程编号" width="190" />
+      <el-table-column prop="project_no" label="批次" width="150" />
+      <el-table-column prop="vehicle_plate" label="车牌号" width="120" />
+      <el-table-column label="原毛重" width="110" align="right"><template #default="{row}">{{ originalGross(row)?.weight || '-' }}</template></el-table-column>
+      <el-table-column label="复磅毛重" width="110" align="right"><template #default="{row}">{{ reweighRecord(row)?.weight || '-' }}</template></el-table-column>
+      <el-table-column prop="net_weight" label="当前净重" width="110" align="right" />
+      <el-table-column prop="status" label="状态" width="120"><template #default="{row}"><el-tag>{{ statusMap[row.status] || row.status }}</el-tag></template></el-table-column>
+      <el-table-column label="操作" min-width="180" fixed="right">
+        <template #default="{row}">
+          <el-button v-if="row.status==='arrival_weighed'" size="small" type="warning" @click="requestReweigh(row)">发起复磅</el-button>
+          <el-button v-if="row.status==='pending_reweigh'" size="small" type="primary" @click="openReweigh(row)">录入复磅</el-button>
         </template>
       </el-table-column>
     </el-table>
 
-    <FormDrawer v-model="dialogVisible" :title="editing.id?'编辑':'新增复磅记录'" size="520px" :dirty="dialogVisible" :show-draft="false" submit-text="保存" @submit="submit">
-      <el-form :model="editing" label-width="100px">
-        <el-form-item label="批次">
-          <el-select v-model="editing.project" value-key="id" style="width:100%" filterable>
-            <el-option v-for="p in projects" :key="p.id" :label="`${p.project_no} - ${p.project_name}`" :value="p.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="车辆">
-          <el-select v-model="editing.vehicle" value-key="id" style="width:100%" filterable>
-            <el-option v-for="v in vehicles" :key="v.id" :label="v.plate_no" :value="v.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="原记录">
-          <el-select v-model="editing.original_record" value-key="id" style="width:100%" clearable placeholder="选择要复磅的原记录">
-            <el-option v-for="r in originalRecords" :key="r.id" :label="`${r.weighing_no} - ${r.vehicle?.plate_no} - ${r.weight}吨`" :value="r.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="过磅单号"><el-input v-model="editing.weighing_no" /></el-form-item>
-        <el-form-item label="过磅站点">
-          <el-select v-model="editing.site" value-key="id" style="width:100%">
-            <el-option v-for="s in sites" :key="s.id" :label="s.name" :value="s.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="复磅重量(吨)"><el-input-number v-model="editing.weight" :min="0" :precision="3" style="width:100%" /></el-form-item>
-        <el-form-item label="过磅时间"><el-date-picker v-model="editing.weighing_time" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" /></el-form-item>
-        <el-form-item label="操作员"><el-input model-value="由当前登录用户自动记录" disabled /></el-form-item>
-        <el-form-item label="备注"><el-input v-model="editing.remark" type="textarea" /></el-form-item>
+    <el-dialog v-model="dialogVisible" title="录入复磅毛重" width="460px">
+      <el-form :model="form" label-width="110px">
+        <el-form-item label="原毛重">{{ originalGross(target)?.weight || '-' }} 吨</el-form-item>
+        <el-form-item label="复磅毛重"><el-input-number v-model="form.weight" :min="0.001" :precision="3" style="width:100%" /></el-form-item>
+        <el-form-item label="过磅站点"><el-select v-model="form.site" clearable style="width:100%"><el-option v-for="s in sites" :key="s.id" :label="s.name" :value="s.id" /></el-select></el-form-item>
       </el-form>
-    </FormDrawer>
+      <template #footer><el-button @click="dialogVisible=false">取消</el-button><el-button type="primary" @click="submitReweigh">确认复磅</el-button></template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import api from '@/api/axios'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import FormDrawer from '@/components/FormDrawer.vue'
+import api from '@/api/axios'
+import { transportContextParams } from '@/utils/transportContext'
 
-const records = ref([]), projects = ref([]), vehicles = ref([]), sites = ref([]), originalRecords = ref([])
-const dialogVisible = ref(false), editing = ref({})
-const filterProject = ref(''), keyword = ref('')
-
+const route = useRoute()
+const trips = ref([]), sites = ref([]), dialogVisible = ref(false), target = ref(null), form = ref({})
+const statusMap = { arrival_weighed:'可发起复磅', pending_reweigh:'待复磅', reweighed:'复磅正常', diff_pending:'复磅差异待处理', completed:'已完成' }
+const eligibleTrips = computed(() => trips.value.filter((trip) => ['arrival_weighed','pending_reweigh','reweighed','diff_pending'].includes(trip.status)))
+const grossRecords = (trip) => (trip?.records || []).filter((record) => record.weighing_type !== 'tare')
+const originalGross = (trip) => grossRecords(trip).find((record) => !record.is_reweigh)
+const reweighRecord = (trip) => grossRecords(trip).find((record) => record.is_reweigh)
 const loadData = async () => {
-  const { data } = await api.get('weighing/records/')
-  let list = (data.results || data).filter(r => r.is_reweigh || r.original_record)
-  if (filterProject.value) list = list.filter(r => r.project?.id === filterProject.value)
-  if (keyword.value) list = list.filter(r => r.original_record?.weighing_no?.includes(keyword.value))
-  records.value = list
+  const { data } = await api.get('weighing/trips/', {
+    params: { ...transportContextParams(route.query), page_size: 200 },
+  })
+  trips.value = data.results || data
 }
-const loadAll = async () => {
-  const [p, v, s, all] = await Promise.all([
-    api.get('project/projects/').catch(() => ({data:{results:[]}})),
-    api.get('partner/vehicles/').catch(() => ({data:{results:[]}})),
-    api.get('partner/sites/').catch(() => ({data:{results:[]}})),
-    api.get('weighing/records/').catch(() => ({data:{results:[]}})),
-  ])
-  projects.value = p.data.results || p.data
-  vehicles.value = v.data.results || v.data
-  sites.value = s.data.results || s.data
-  originalRecords.value = (all.data.results || all.data).filter(r => !r.is_reweigh && !r.original_record)
-}
-const openDialog = () => { editing.value = { is_reweigh: true, weighing_time: new Date().toISOString().slice(0,19).replace('T',' ') }; dialogVisible.value = true }
-const openEdit = (row) => { editing.value = { ...row, vehicle: row.vehicle?.id, site: row.site?.id, project: row.project?.id, original_record: row.original_record?.id }; dialogVisible.value = true }
-const submit = async () => {
-  const payload = { ...editing.value, is_reweigh: true }
-  delete payload.operator
-  const id = payload.id
-  const method = id ? 'put' : 'post'
-  const url = id ? `weighing/records/${id}/` : 'weighing/records/'
-  await api[method](url, payload)
+const loadSites = async () => { const { data } = await api.get('partner/sites/', { params: { page_size: 200 } }); sites.value = data.results || data }
+const requestReweigh = async (trip) => { await api.post(`weighing/trips/${trip.id}/request-reweigh/`); ElMessage.success('已发起复磅'); loadData() }
+const openReweigh = (trip) => { target.value = trip; form.value = {}; dialogVisible.value = true }
+const submitReweigh = async () => {
+  if (!form.value.weight) return ElMessage.warning('请输入有效复磅毛重')
+  await api.post(`weighing/trips/${target.value.id}/reweigh/`, { weight: form.value.weight, site: form.value.site || null })
   dialogVisible.value = false
-  ElMessage.success('保存成功')
+  ElMessage.success('复磅完成，系统已判断差异')
   loadData()
 }
-
-onMounted(() => { loadData(); loadAll() })
+onMounted(() => { loadData(); loadSites() })
+watch(
+  () => [route.query.task, route.query.project, route.query.train_group],
+  loadData,
+)
 </script>
 
 <style scoped>
-.page-container { padding: 16px; }
-.page-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px }
-.page-header h2 { margin:0 }
-.filter-row { display:flex; gap:10px; align-items:center; margin-bottom:8px }
+.page-container { padding:16px }.page-header { margin-bottom:14px }.page-header h2 { margin:0 }
 </style>

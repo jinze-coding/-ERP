@@ -22,17 +22,22 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 const records = ref([])
 const stats = computed(() => {
-  const total = records.value.length
-  const completed = records.value.filter(r => Number(r.completion_rate) >= 100).length
-  const pending = total - completed
-  const rate = total ? ((completed/total)*100).toFixed(1) : '0.0'
+  const total = records.value.reduce((sum, row) => sum + Number(row.total_count || 0), 0)
+  const completed = records.value.reduce((sum, row) => sum + Number(row.completed_count || 0), 0)
+  const pending = records.value.reduce((sum, row) => sum + Number(row.pending_count || 0), 0)
+  const rate = total ? ((completed / total) * 100).toFixed(1) : '0.0'
   return { total, completed, pending, rate }
 })
 const loadData = async () => {
-  const { data } = await api.get('report/document-rate/')
-  records.value = (data.results || data)
+  try {
+    records.value = await fetchAllPages(api, 'report/document-rate/', { params: { page_size: 100 } })
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '单证完成率报表加载失败。'))
+  }
 }
 onMounted(loadData)
 </script>

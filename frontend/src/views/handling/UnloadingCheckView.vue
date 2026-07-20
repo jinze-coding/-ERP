@@ -2,6 +2,7 @@
   <div class="page-container">
     <div class="page-header">
       <h2>卸货条件检查</h2>
+      <el-button type="primary" @click="openDialog">+ 新建检查项</el-button>
     </div>
 
     <div class="filter-row">
@@ -11,7 +12,7 @@
     </div>
 
     <el-table :data="records" stripe border style="margin-top:12px" row-key="id">
-      <el-table-column prop="notice.notice_no" label="到站通知" width="150" />
+      <el-table-column prop="notice_no" label="到站通知" width="150" />
       <el-table-column prop="check_item" label="检查项目" min-width="150" />
       <el-table-column prop="check_result" label="结果" width="100">
         <template #default="{ row }">
@@ -32,7 +33,7 @@
     <el-dialog v-model="dialogVisible" title="编辑检查项" width="520px">
       <el-form :model="editing" label-width="110px">
         <el-form-item label="到站通知">
-          <el-select v-model="editing.notice" value-key="id" style="width:100%">
+          <el-select v-model="editing.notice" value-key="id" style="width:100%" :disabled="Boolean(editing.id)">
             <el-option v-for="n in notices" :key="n.id" :label="n.notice_no" :value="n.id" />
           </el-select>
         </el-form-item>
@@ -44,8 +45,7 @@
         </el-form-item>
         <el-form-item label="检查值"><el-input v-model="editing.check_value" /></el-form-item>
         <el-form-item label="标准要求"><el-input v-model="editing.standard" /></el-form-item>
-        <el-form-item label="检查人"><el-input v-model="editing.checker" /></el-form-item>
-        <el-form-item label="检查时间"><el-date-picker v-model="editing.checked_at" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width:100%" /></el-form-item>
+        <el-alert title="检查人和检查时间将由服务器按当前登录用户记录。" type="info" :closable="false" />
         <el-form-item label="备注"><el-input v-model="editing.remark" type="textarea" /></el-form-item>
       </el-form>
       <template #footer>
@@ -57,10 +57,13 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import api from '@/api/axios'
 import { ElMessage } from 'element-plus'
+import { transportContextParams } from '@/utils/transportContext'
 
+const route = useRoute()
 const records = ref([]), notices = ref([])
 const dialogVisible = ref(false), editing = ref({})
 const filterNotice = ref('')
@@ -68,27 +71,53 @@ const resultMap = { pending:'待检查', pass:'通过', fail:'不通过' }
 const resultTag = { pending:'info', pass:'success', fail:'danger' }
 
 const loadData = async () => {
-  const { data } = await api.get('handling/unloading-conditions/')
-  let list = (data.results || data)
-  if (filterNotice.value) list = list.filter(r => r.notice?.id === filterNotice.value)
-  records.value = list
+  const { data } = await api.get('handling/unloading-conditions/', {
+    params: {
+      ...transportContextParams(route.query),
+      notice: filterNotice.value || undefined,
+      page_size: 200,
+    },
+  })
+  records.value = data.results || data
 }
 const loadNotices = async () => {
-  const { data } = await api.get('handling/arrival-notices/')
+  const { data } = await api.get('handling/arrival-notices/', {
+    params: { ...transportContextParams(route.query), page_size: 200 },
+  })
   notices.value = data.results || data
 }
-const openEdit = (row) => { editing.value = { ...row, notice: row.notice?.id }; dialogVisible.value = true }
+const openDialog = () => { editing.value = { check_result: 'pending' }; dialogVisible.value = true }
+const openEdit = (row) => { editing.value = { ...row, notice: row.notice?.id || row.notice }; dialogVisible.value = true }
 const submit = async () => {
   const id = editing.value.id
-  const method = id ? 'put' : 'post'
+  const method = id ? 'patch' : 'post'
   const url = id ? `handling/unloading-conditions/${id}/` : 'handling/unloading-conditions/'
-  await api[method](url, editing.value)
+  const payload = {
+    check_item: editing.value.check_item,
+    check_value: editing.value.check_value || '',
+    standard: editing.value.standard || '',
+    remark: editing.value.remark || '',
+  }
+  if (!id) payload.notice = editing.value.notice
+  const { data } = await api[method](url, payload)
+  const conditionId = id || data.id
+  if (editing.value.check_result && editing.value.check_result !== 'pending') {
+    await api.post(`handling/unloading-conditions/${conditionId}/check/`, {
+      check_result: editing.value.check_result,
+      check_value: editing.value.check_value || '',
+      remark: editing.value.remark || '',
+    })
+  }
   dialogVisible.value = false
   ElMessage.success('保存成功')
   loadData()
 }
 
 onMounted(() => { loadData(); loadNotices() })
+watch(
+  () => [route.query.task, route.query.project, route.query.train_group],
+  () => { filterNotice.value = ''; loadData(); loadNotices() },
+)
 </script>
 
 <style scoped>

@@ -15,7 +15,7 @@
       <el-descriptions-item label="预警编号">{{ alert.alert_no }}</el-descriptions-item>
       <el-descriptions-item label="预警类型">{{ typeMap[alert.alert_type] || alert.alert_type }}</el-descriptions-item>
       <el-descriptions-item label="预警级别">{{ levelMap[alert.alert_level] }}</el-descriptions-item>
-      <el-descriptions-item label="关联批次">{{ alert.project?.project_no || '-' }}</el-descriptions-item>
+      <el-descriptions-item label="关联批次">{{ alert.project_no || '-' }}</el-descriptions-item>
       <el-descriptions-item label="状态"><el-tag :type="statusTag[alert.status]">{{ statusMap[alert.status] }}</el-tag></el-descriptions-item>
       <el-descriptions-item label="来源">{{ alert.source || '-' }}</el-descriptions-item>
       <el-descriptions-item label="处理人">{{ alert.handler || '-' }}</el-descriptions-item>
@@ -56,6 +56,8 @@
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage } from '@/utils/api'
 const route = useRoute()
 const router = useRouter()
 const alert = ref({})
@@ -65,8 +67,12 @@ const levelTag = { info:'info', warning:'warning', error:'danger', critical:'dan
 const statusMap = { pending:'待处理', handling:'处理中', resolved:'已解决', dismissed:'已驳回', closed:'已关闭' }
 const statusTag = { pending:'warning', handling:'', resolved:'success', dismissed:'info', closed:'info' }
 const load = async () => {
-  const { data } = await api.get(`alert/alerts/${route.params.id}/`)
-  alert.value = data
+  try {
+    const { data } = await api.get(`alert/alerts/${route.params.id}/`)
+    alert.value = data
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '预警详情加载失败。'))
+  }
 }
 onMounted(load)
 </script>

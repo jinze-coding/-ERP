@@ -155,6 +155,8 @@
 import { ref, reactive, onMounted, onUnmounted, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import api from '@/api/axios'
+import { ElMessage } from 'element-plus'
+import { apiErrorMessage, fetchAllPages } from '@/utils/api'
 
 const formatAmt = (v) => { if (!v && v !== 0) return '0'; return (Number(v) / 10000).toFixed(1) }
 
@@ -381,21 +383,14 @@ const loadDashboard = async () => {
   try {
     const today = new Date().toISOString().slice(0, 10)
 
-    const [projRes, contRes, payRecRes, recRes, taskRes, settleRes] = await Promise.all([
-      api.get('project/projects/').catch(() => ({ data: { results: [] } })),
-      api.get('contract/contracts/').catch(() => ({ data: { results: [] } })),
-      api.get('payment/records/').catch(() => ({ data: { results: [] } })),
-      api.get('payment/receivables/').catch(() => ({ data: { results: [] } })),
-      api.get('logistics/tasks/').catch(() => ({ data: { results: [] } })),
-      api.get('payment/settlements/').catch(() => ({ data: { results: [] } })),
+    const [projects, contracts, payableRows, receivableRows, tasks, settlements] = await Promise.all([
+      fetchAllPages(api, 'project/projects/'),
+      fetchAllPages(api, 'contract/contracts/'),
+      fetchAllPages(api, 'report/receivable/payable/'),
+      fetchAllPages(api, 'report/receivable/receivable/'),
+      fetchAllPages(api, 'logistics/tasks/'),
+      fetchAllPages(api, 'payment/settlements/'),
     ])
-
-    const projects = projRes.data.results || projRes.data || []
-    const contracts = contRes.data.results || contRes.data || []
-    const payRecords = payRecRes.data.results || payRecRes.data || []
-    const recRecords = recRes.data.results || recRes.data || []
-    const tasks = taskRes.data.results || taskRes.data || []
-    const settlements = settleRes.data.results || settleRes.data || []
 
     // 经营总览
     biz.totalProjects = projects.length
@@ -403,15 +398,16 @@ const loadDashboard = async () => {
     biz.completedProjects = projects.filter(p => ['settled','archived'].includes(p.status)).length
     biz.totalContracts = contracts.length
     biz.totalContractAmount = contracts.reduce((s, c) => s + Number(c.total_amount || 0), 0)
-    biz.inTransitTasks = tasks.filter(t => ['in_transit','loading','departed'].includes(t.status)).length
+    biz.inTransitTasks = tasks.filter(t => t.status === 'in_transit').length
 
     // 资金总览
-    fund.totalPayable = payRecords.reduce((s, p) => s + Number(p.amount || 0), 0)
-    fund.paidAmount = payRecords.filter(p => p.status === 'paid').reduce((s, p) => s + Number(p.amount || 0), 0)
-    fund.pendingPay = fund.totalPayable - fund.paidAmount
-    fund.totalReceivable = recRecords.reduce((s, p) => s + Number(p.amount || 0), 0)
-    fund.pendingReceive = recRecords.filter(r => r.status !== 'settled').reduce((s, r) => s + Number(r.amount || 0), 0)
-    fund.netFlow = fund.totalReceivable - fund.totalPayable
+    fund.totalPayable = payableRows.reduce((s, row) => s + Number(row.contract_amount || 0), 0)
+    fund.paidAmount = payableRows.reduce((s, row) => s + Number(row.paid_amount || 0), 0)
+    fund.pendingPay = payableRows.reduce((s, row) => s + Number(row.pending_amount || 0), 0)
+    fund.totalReceivable = receivableRows.reduce((s, row) => s + Number(row.contract_amount || 0), 0)
+    fund.pendingReceive = receivableRows.reduce((s, row) => s + Number(row.pending_amount || 0), 0)
+    const receivedAmount = receivableRows.reduce((s, row) => s + Number(row.paid_amount || 0), 0)
+    fund.netFlow = receivedAmount - fund.paidAmount
 
     // 风险预警
     risk.overduePayments = 0
@@ -419,8 +415,7 @@ const loadDashboard = async () => {
       if (!p.end_date) return false
       return !['settled','archived','draft'].includes(p.status) && new Date(p.end_date) < new Date(today)
     }).length
-    const sevenDaysAgo = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)
-    risk.inTransitLong = tasks.filter(t => t.status === 'in_transit' && t.depart_at && t.depart_at.slice(0, 10) < sevenDaysAgo).length
+    risk.inTransitLong = tasks.filter(t => t.status === 'in_transit' && t.planned_arrival_time && new Date(t.planned_arrival_time) < new Date()).length
     risk.pendingQuality = projects.filter(p => p.status === 'pending_quality').length
     const settledIds = new Set(settlements.map(s => s.project))
     risk.pendingSettlement = projects.filter(p => p.status === 'pending_settlement' || (p.status === 'settled' && !settledIds.has(p.id))).length
@@ -445,8 +440,8 @@ const loadDashboard = async () => {
     renderGantt(batch.projects)
     renderBatchPie()
 
-  } catch (e) {
-    console.error('Dashboard error:', e)
+  } catch (error) {
+    ElMessage.error(apiErrorMessage(error, '首页数据加载失败。'))
   }
 }
 

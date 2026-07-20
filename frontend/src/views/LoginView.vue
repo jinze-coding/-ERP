@@ -66,7 +66,7 @@
 import { computed, ref } from 'vue'
 import axios from 'axios'
 import { useRouter } from 'vue-router'
-import loginBg from '@/assets/login-iron-ore-bg.png'
+import loginBg from '@/assets/login-mine-dark-bg.png'
 
 const router = useRouter()
 const form = ref({ username: '', password: '' })
@@ -110,7 +110,7 @@ const handleLogin = async () => {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: linear-gradient(135deg, #f7f9fc 0%, #eef3f9 48%, #e8eef6 100%);
+  background: #e8edf2;
 }
 
 .login-bg,
@@ -124,25 +124,21 @@ const handleLogin = async () => {
   background-position: center center;
   background-repeat: no-repeat;
   background-size: cover;
-  transform: scale(1.025);
-  opacity: .34;
-  filter: saturate(0.52) brightness(1.08) contrast(.9);
+  transform: scale(1.018);
+  opacity: .7;
+  filter: grayscale(1) saturate(0) brightness(1.04) contrast(.9);
 }
 
 .login-overlay {
   background:
-    radial-gradient(circle at 22% 18%, rgba(255, 255, 255, .95), transparent 0 32%),
-    radial-gradient(circle at 78% 72%, rgba(224, 234, 248, .68), transparent 0 28%),
-    linear-gradient(90deg, rgba(247, 250, 253, .94) 0%, rgba(244, 248, 252, .7) 42%, rgba(238, 244, 250, .92) 100%),
-    linear-gradient(180deg, rgba(255, 255, 255, .22) 0%, rgba(224, 232, 242, .46) 100%);
-  backdrop-filter: blur(2px);
+    radial-gradient(circle at 50% 44%, rgba(255, 255, 255, .42) 0%, rgba(244, 247, 250, .24) 48%, rgba(221, 228, 235, .36) 100%),
+    linear-gradient(90deg, rgba(236, 241, 246, .44) 0%, rgba(250, 251, 252, .26) 48%, rgba(234, 239, 244, .46) 100%),
+    linear-gradient(180deg, rgba(255, 255, 255, .2) 0%, rgba(211, 219, 228, .32) 100%);
+  backdrop-filter: blur(1px);
 }
 
 .login-scene {
-  top: auto;
-  height: 38vh;
-  z-index: 1;
-  pointer-events: none;
+  display: none;
 }
 
 .scene-ground {
@@ -334,19 +330,31 @@ const handleLogin = async () => {
 .login-card {
   position: relative;
   z-index: 2;
-  width: 380px;
-  padding: 40px 36px;
+  width: 400px;
+  padding: 42px 40px 38px;
   border-radius: 20px;
-  border: 1px solid #dfe7f1;
+  border: 1px solid rgba(203, 213, 225, .9);
   background: rgba(255, 255, 255, .96);
-  box-shadow: 0 24px 70px rgba(37, 57, 88, .16);
-  backdrop-filter: blur(14px);
+  box-shadow: 0 28px 76px rgba(61, 75, 95, .22), inset 0 1px 0 rgba(255, 255, 255, .96);
+  backdrop-filter: blur(18px) saturate(105%);
+  -webkit-backdrop-filter: blur(18px) saturate(105%);
   transform: none !important;
+}
+
+.login-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 48px;
+  right: 48px;
+  height: 2px;
+  border-radius: 0 0 2px 2px;
+  background: linear-gradient(90deg, transparent, rgba(234, 138, 47, .8), rgba(139, 160, 184, .65), transparent);
 }
 
 .login-card:hover {
   transform: none !important;
-  box-shadow: 0 26px 76px rgba(37, 57, 88, .18);
+  box-shadow: 0 32px 84px rgba(61, 75, 95, .25), inset 0 1px 0 rgba(255, 255, 255, .98);
 }
 
 .title {
@@ -354,23 +362,40 @@ const handleLogin = async () => {
   text-align: center;
   font-size: 22px;
   font-weight: 700;
-  color: #293342;
+  color: var(--erp-text);
+  letter-spacing: .04em;
 }
 
 .subtitle {
   margin-bottom: 28px;
   text-align: center;
-  color: #6c7683;
+  color: var(--erp-text-muted);
   font-size: 14px;
 }
 
 .login-button {
   width: 100%;
+  min-height: 46px;
+  box-shadow: 0 12px 28px rgba(47, 100, 214, .28);
+}
+
+.login-card :deep(.el-input__wrapper) {
+  min-height: 46px;
+  background: rgba(248, 250, 252, .96);
+  box-shadow: 0 0 0 1px rgba(203, 213, 225, .9) inset, 0 6px 16px rgba(58, 72, 92, .08) !important;
+}
+
+.login-card :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px var(--erp-primary) inset, 0 7px 18px rgba(47, 100, 214, .12) !important;
+}
+
+.login-card :deep(.el-input__inner) {
+  color: #202a35;
 }
 
 .error-msg {
   margin-top: 8px;
-  color: #f56c6c;
+  color: var(--erp-danger);
   text-align: center;
   font-size: 13px;
 }
